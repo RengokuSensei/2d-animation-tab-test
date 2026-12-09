@@ -5,17 +5,27 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.media.MediaMetadataRetriever
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.example.frameforge.cinema.ColorGradingState
+import com.example.frameforge.engine.DrawingEngine
 import com.example.frameforge.media.Media3ExportEngine
 import com.example.frameforge.model.A2VideoClip
+import com.example.frameforge.model.AnimationLayer
 import com.example.frameforge.model.AnimationProject
+import com.example.frameforge.model.CanvasBackgroundPreset
+import com.example.frameforge.model.DrawingCel
+import com.example.frameforge.model.DrawingStroke
 import com.example.frameforge.model.ProjectType
+import com.example.frameforge.model.StrokePoint
+import com.example.frameforge.model.ToolType
 import com.example.frameforge.model.VideoRotoscopingTrack
 import com.example.frameforge.preflight.GpuTier
 import com.example.frameforge.preflight.HardwareProfile
 import com.example.frameforge.preflight.ProbeStatus
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -160,5 +170,241 @@ class Media3ExportDeviceTest {
             "Case 4 (Mixed Audio + Silent Sequence) export failed",
             Media3ExportEngine.exportVideoProject(ctx, project4, out4, hw)
         )
+    }
+
+    @Test
+    fun verifyPhase3B2BDrawUnderlayExportsOnDevice() = runBlocking {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val cacheExports = File(ctx.cacheDir, "frameforge_exports").apply { mkdirs() }
+        val fixtureAudio = File(ctx.cacheDir, "test_audio_colors.mp4")
+        val portraitBlack = File(ctx.cacheDir, "test_portrait_black.mp4")
+        assertTrue("Missing test_audio_colors.mp4", fixtureAudio.exists())
+        assertTrue("Missing test_portrait_black.mp4", portraitBlack.exists())
+
+        val hw = testHardwareProfile()
+
+        fun makeFilledCircleStrokes(color: Int, cx: Float = 320f, cy: Float = 180f, radius: Int = 56): List<DrawingStroke> =
+            buildList {
+                for (dy in -radius..radius step 6) {
+                    val halfSpan = kotlin.math.sqrt((radius * radius - dy * dy).coerceAtLeast(0).toDouble()).toFloat()
+                    if (halfSpan >= 2f) {
+                        add(
+                            DrawingStroke(
+                                points = listOf(
+                                    StrokePoint(cx - halfSpan, cy + dy, 1.0f),
+                                    StrokePoint(cx + halfSpan, cy + dy, 1.0f)
+                                ),
+                                colorArgb = color,
+                                size = 10f,
+                                opacity = 1.0f,
+                                toolType = ToolType.PEN
+                            )
+                        )
+                    }
+                }
+            }
+
+        // 1. 48-frame 24fps DRAW project, WHITE bg, 9:16 black underlay, red circle ONLY on frames 10..20
+        val redCircleStrokes = makeFilledCircleStrokes(Color.RED)
+        val project1 = AnimationProject(
+            projectType = ProjectType.DRAW,
+            canvasWidth = 640,
+            canvasHeight = 360,
+            fps = 24,
+            totalFrames = 48,
+            backgroundPreset = CanvasBackgroundPreset.PURE_WHITE,
+            backgroundColorArgb = CanvasBackgroundPreset.PURE_WHITE.colorArgb,
+            layers = listOf(AnimationLayer(id = "l1", name = "Ink", opacity = 1.0f)),
+            cels = (10..20).map { f -> DrawingCel(frameIndex = f, layerId = "l1", strokes = redCircleStrokes) },
+            videoTrack = VideoRotoscopingTrack(
+                isEnabled = true,
+                isUnderlay = true,
+                clips = listOf(
+                    A2VideoClip(
+                        id = "u_portrait",
+                        title = "portrait_black.mp4",
+                        startPct = 0f,
+                        endPct = 100f,
+                        sourceStartMs = 0L,
+                        sourceDurationMs = 5_000L,
+                        speed = 1.0f,
+                        isCustomVideo = true,
+                        videoUri = portraitBlack.absolutePath
+                    )
+                )
+            )
+        )
+        val out2b1 = File(cacheExports, "devtest_2b_1_draw_9x16_white.mp4")
+        val stats1 = Media3ExportEngine.exportDrawProjectWithUnderlay(
+            context = ctx,
+            project = project1,
+            outputFile = out2b1,
+            hardwareProfile = hw,
+            includeUnderlayAudio = false
+        )
+        assertTrue("3B-2B Test 1 failed: $stats1", stats1.success)
+        assertTrue("Snapshot must release in finally", stats1.snapshotReleasedInFinally)
+        assertTrue("Cache bounded: ${stats1.peakCacheSize} <= ${stats1.maxCacheEntries}", stats1.peakCacheSize <= stats1.maxCacheEntries)
+
+        // 2. Preview-vs-Export isolated stage parity at Frame 15 (<5% pixels differ by >20 per channel)
+        val celLayerF15 = DrawingEngine.compositeFrame(
+            width = 640,
+            height = 360,
+            frameIndex = 15,
+            layers = project1.layers,
+            cels = project1.cels,
+            backgroundColor = Color.TRANSPARENT,
+            pdfTrack = null,
+            totalFrames = project1.totalFrames,
+            videoTrack = null,
+            colorGradingState = ColorGradingState(),
+            context = null
+        )
+        val expectedF15 = Bitmap.createBitmap(640, 360, Bitmap.Config.ARGB_8888).apply {
+            val canvas = Canvas(this)
+            canvas.drawColor(Color.WHITE)
+            val paint = Paint().apply { color = Color.BLACK }
+            // Preview Media3VideoSurfaceLayer draws centered 9:16 video (203x360) over resolved WHITE canvas
+            val vp = com.example.frameforge.media.BackgroundPadGlEffect.computeFittedViewport(360, 640, 640, 360)
+            canvas.drawRect(
+                vp[0].toFloat(),
+                0f,
+                (vp[0] + vp[2]).toFloat(),
+                360f,
+                paint
+            )
+            canvas.drawBitmap(celLayerF15, 0f, 0f, null)
+            if (!celLayerF15.isRecycled) celLayerF15.recycle()
+        }
+        val parityRefOut = File(cacheExports, "devtest_2b_4_parity_ref_f15.png")
+        java.io.FileOutputStream(parityRefOut).use { expectedF15.compress(Bitmap.CompressFormat.PNG, 100, it) }
+
+        val mmr = MediaMetadataRetriever()
+        mmr.setDataSource(out2b1.absolutePath)
+        val exportedF15 = mmr.getFrameAtTime(625_000L, MediaMetadataRetriever.OPTION_CLOSEST)
+        mmr.release()
+        assertTrue("Failed to extract Frame 15 via MediaMetadataRetriever", exportedF15 != null)
+        var diffCount = 0
+        val totalPixels = 640 * 360
+        for (y in 0 until 360) {
+            for (x in 0 until 640) {
+                val pExp = expectedF15.getPixel(x, y)
+                val pAct = exportedF15!!.getPixel(x, y)
+                val dr = kotlin.math.abs(Color.red(pExp) - Color.red(pAct))
+                val dg = kotlin.math.abs(Color.green(pExp) - Color.green(pAct))
+                val db = kotlin.math.abs(Color.blue(pExp) - Color.blue(pAct))
+                if (dr > 20 || dg > 20 || db > 20) diffCount++
+            }
+        }
+        val diffRatio = diffCount.toFloat() / totalPixels.toFloat()
+        expectedF15.recycle()
+        exportedF15?.recycle()
+        assertTrue("Preview-vs-Export parity diff ${diffRatio * 100f}% exceeded 5%", diffRatio < 0.05f)
+
+        // 3. 120-frame 60fps export of 12fps cels (24 frames @ 12fps, outputFpsMultiple=5)
+        val alternatingCels = (0 until 24).map { f ->
+            val celColor = if (f % 2 == 0) Color.BLUE else Color.GREEN
+            DrawingCel(frameIndex = f, layerId = "l1", strokes = makeFilledCircleStrokes(celColor))
+        }
+        val project60 = AnimationProject(
+            projectType = ProjectType.DRAW,
+            canvasWidth = 640,
+            canvasHeight = 360,
+            fps = 12,
+            totalFrames = 24,
+            backgroundPreset = CanvasBackgroundPreset.PURE_WHITE,
+            backgroundColorArgb = CanvasBackgroundPreset.PURE_WHITE.colorArgb,
+            layers = listOf(AnimationLayer(id = "l1", name = "Ink", opacity = 1.0f)),
+            cels = alternatingCels,
+            videoTrack = VideoRotoscopingTrack(
+                isEnabled = true,
+                isUnderlay = true,
+                clips = listOf(
+                    A2VideoClip(
+                        id = "u_60",
+                        title = "portrait_black.mp4",
+                        startPct = 0f,
+                        endPct = 100f,
+                        sourceStartMs = 0L,
+                        sourceDurationMs = 5_000L,
+                        speed = 1.0f,
+                        isCustomVideo = true,
+                        videoUri = portraitBlack.absolutePath
+                    )
+                )
+            )
+        )
+        val out2b2 = File(cacheExports, "devtest_2b_2_60fps_12fps_cels.mp4")
+        val stats60 = Media3ExportEngine.exportDrawProjectWithUnderlay(
+            context = ctx,
+            project = project60,
+            outputFile = out2b2,
+            hardwareProfile = hw,
+            includeUnderlayAudio = false,
+            outputFpsMultiple = 5
+        )
+        assertTrue("3B-2B Test 2 (12fps->60fps) failed: $stats60", stats60.success)
+        assertTrue("Expected cache bounded (${stats60.peakCacheSize} <= ${stats60.maxCacheEntries})", stats60.peakCacheSize <= stats60.maxCacheEntries)
+        assertTrue("Expected cache reuse with no thrash (hits=${stats60.cacheHitsObserved}, renders=${stats60.celRendersExecuted})", stats60.cacheHitsObserved >= 80 && stats60.celRendersExecuted <= 24)
+        assertTrue("Snapshot must release in finally", stats60.snapshotReleasedInFinally)
+
+        // 4. DRAW project with split + speed underlay (48f @ 24fps, 2.00s, clipped + sped + tail background)
+        val projectSplitSpeed = AnimationProject(
+            projectType = ProjectType.DRAW,
+            canvasWidth = 640,
+            canvasHeight = 360,
+            fps = 24,
+            totalFrames = 48,
+            backgroundPreset = CanvasBackgroundPreset.PURE_WHITE,
+            backgroundColorArgb = CanvasBackgroundPreset.PURE_WHITE.colorArgb,
+            layers = listOf(AnimationLayer(id = "l1", name = "Ink", opacity = 1.0f)),
+            cels = (0 until 48).map { f -> DrawingCel(frameIndex = f, layerId = "l1", strokes = makeFilledCircleStrokes(Color.YELLOW, radius = 36)) },
+            videoTrack = VideoRotoscopingTrack(
+                isEnabled = true,
+                isUnderlay = true,
+                clips = listOf(
+                    A2VideoClip("ds1", "part1", 0f, 49.5f, 0L, 6_000L, 1.0f, isCustomVideo = true, videoUri = fixtureAudio.absolutePath),
+                    A2VideoClip("ds2", "part2", 50.5f, 100f, 2_000L, 6_000L, 2.0f, isCustomVideo = true, videoUri = fixtureAudio.absolutePath)
+                )
+            )
+        )
+        val out2b3 = File(cacheExports, "devtest_2b_3_split_speed_draw.mp4")
+        val statsSplit = Media3ExportEngine.exportDrawProjectWithUnderlay(
+            context = ctx,
+            project = projectSplitSpeed,
+            outputFile = out2b3,
+            hardwareProfile = hw,
+            includeUnderlayAudio = true
+        )
+        assertTrue("3B-2B Test 3 (Split + Speed Underlay) failed: $statsSplit", statsSplit.success)
+        assertTrue("Snapshot must release in finally", statsSplit.snapshotReleasedInFinally)
+
+        val retriever = android.media.MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(out2b3.absolutePath)
+            val clip1Frame = retriever.getFrameAtTime(400_000L, android.media.MediaMetadataRetriever.OPTION_CLOSEST)
+            val clip2Frame = retriever.getFrameAtTime(1_400_000L, android.media.MediaMetadataRetriever.OPTION_CLOSEST)
+            assertNotNull("Clip 1 frame missing at 400ms", clip1Frame)
+            assertNotNull("Clip 2 frame missing at 1400ms", clip2Frame)
+            val p1Bg = clip1Frame!!.getPixel(30, 180)
+            val p2Bg = clip2Frame!!.getPixel(30, 180)
+            val p2Cel = clip2Frame.getPixel(320, 180)
+            assertTrue(
+                "Expected Clip 1 underlay BLUE at 400ms, got (${Color.red(p1Bg)},${Color.green(p1Bg)},${Color.blue(p1Bg)})",
+                Color.blue(p1Bg) > 180 && Color.green(p1Bg) < 60 && Color.red(p1Bg) < 60
+            )
+            assertTrue(
+                "Expected Clip 2 underlay GREEN at 1400ms, got (${Color.red(p2Bg)},${Color.green(p2Bg)},${Color.blue(p2Bg)})",
+                Color.green(p2Bg) > 90 && Color.blue(p2Bg) < 60 && Color.red(p2Bg) < 60
+            )
+            assertTrue(
+                "Expected YELLOW cel over Clip 2 at 1400ms, got (${Color.red(p2Cel)},${Color.green(p2Cel)},${Color.blue(p2Cel)})",
+                Color.red(p2Cel) > 180 && Color.green(p2Cel) > 180 && Color.blue(p2Cel) < 60
+            )
+            clip1Frame.recycle()
+            clip2Frame.recycle()
+        } finally {
+            retriever.release()
+        }
     }
 }

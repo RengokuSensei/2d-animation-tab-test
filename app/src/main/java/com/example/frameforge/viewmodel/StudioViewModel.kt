@@ -1092,6 +1092,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         stickerOpacity: Float = 1.0f,
         stickerFlipH: Boolean = false,
         stickerFlipV: Boolean = false,
+        includeUnderlayAudio: Boolean = true,
+        outputFpsMultiple: Int = 1,
         onComplete: (File?) -> Unit
     ) {
         viewModelScope.launch(Dispatchers.IO) {
@@ -1113,6 +1115,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 stickerOpacity = stickerOpacity,
                 stickerFlipH = stickerFlipH,
                 stickerFlipV = stickerFlipV,
+                includeUnderlayAudio = includeUnderlayAudio,
+                outputFpsMultiple = outputFpsMultiple,
                 onProgress = { curr, total ->
                     _localExportState.update {
                         it.copy(

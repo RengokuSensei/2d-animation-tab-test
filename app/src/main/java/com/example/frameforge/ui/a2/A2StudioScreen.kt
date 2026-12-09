@@ -867,10 +867,14 @@ fun A2StudioScreen(
 
         // 11d. CONCEPTS MULTI-FORMAT EXPORT MODAL (MP4, PNG, SVG, DXF, JPG)
         if (isExportModalOpen) {
+            var includeUnderlayAudio by remember { mutableStateOf(true) }
             A2ExportModal(
                 hasVideoClip = project.videoTrack.clips.any { it.isCustomVideo && !it.videoUri.isNullOrBlank() },
                 isPipPreviewActive = !project.videoTrack.pipTransform.isUnderlayMode || !project.videoTrack.isUnderlay,
                 isTransparentBackground = project.backgroundPreset.isTransparent,
+                showUnderlayAudioToggle = !effectiveVideoMode,
+                includeUnderlayAudio = includeUnderlayAudio,
+                onIncludeUnderlayAudioChange = { includeUnderlayAudio = it },
                 onTriggerExport = { format, region, incBg, incGrid, scale ->
                     isExportModalOpen = false
                     when (format) {
@@ -880,7 +884,8 @@ fun A2StudioScreen(
                                 stickerBitmap = stagedPhotoBitmap,
                                 stickerOpacity = photoOpacity,
                                 stickerFlipH = photoFlipH,
-                                stickerFlipV = photoFlipV
+                                stickerFlipV = photoFlipV,
+                                includeUnderlayAudio = includeUnderlayAudio
                             ) { file ->
                                 isExportingMp4 = false
                                 if (file != null && file.exists()) {

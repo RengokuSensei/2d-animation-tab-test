@@ -28,6 +28,7 @@ import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
+import com.example.frameforge.cinema.ColorGradingState
 import com.example.frameforge.log.AppLogger
 import com.example.frameforge.model.A2VideoClip
 import com.example.frameforge.model.AnimationProject
@@ -39,6 +40,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileOutputStream
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
@@ -50,6 +52,16 @@ data class VideoClipExportSpec(
     val clipEndMs: Long,
     val speed: Float,
     val expectedOutputMs: Long
+)
+
+data class DrawExportStats(
+    val success: Boolean,
+    val outputFps: Int,
+    val maxCacheEntries: Int,
+    val peakCacheSize: Int,
+    val celRendersExecuted: Int,
+    val cacheHitsObserved: Int,
+    val snapshotReleasedInFinally: Boolean
 )
 
 /**
@@ -321,6 +333,238 @@ object Media3ExportEngine {
     fun resolveVideoProjectOutputFps(projectFps: Int, exportFpsCeiling: Int): Int {
         val safeCeiling = exportFpsCeiling.coerceIn(1, 120)
         return projectFps.coerceIn(1, safeCeiling)
+    }
+
+    /**
+     * DRAW projects lock strictly to exact `project.fps` (never clamped up to 30fps) or explicit
+     * integer multiples (e.g. `2x`, `5x` for 12fps->60fps) to eliminate cel timing judder.
+     */
+    fun resolveDrawProjectOutputFps(projectFps: Int, integerMultiple: Int = 1): Int {
+        val safeBase = projectFps.coerceIn(1, 120)
+        val safeMult = integerMultiple.coerceAtLeast(1)
+        return (safeBase * safeMult).coerceIn(1, 120)
+    }
+
+    /**
+     * Phase 3B-2B: Exports a DRAW project with real video underlay + animated per-frame 2D cels.
+     * - Exact composite stack: Resolved Background Color -> Fitted Video Underlay -> Animated 2D Cels.
+     * - Fills empty 9:16 pillars and uncovered timeline tail segments with resolved background color.
+     * - Captures an immutable deep-copy snapshot and disposes all cached bitmaps in `finally`.
+     */
+    suspend fun exportDrawProjectWithUnderlay(
+        context: Context,
+        project: AnimationProject,
+        outputFile: File,
+        hardwareProfile: HardwareProfile?,
+        colorGradingState: ColorGradingState = ColorGradingState(),
+        includeUnderlayAudio: Boolean = true,
+        outputFpsMultiple: Int = 1,
+        onProgress: ((Float) -> Unit)? = null
+    ): DrawExportStats {
+        val realClips = project.videoTrack.clips
+            .filter { it.isCustomVideo && !it.videoUri.isNullOrBlank() }
+        if (realClips.isEmpty()) {
+            return DrawExportStats(false, project.fps, 0, 0, 0, 0, true)
+        }
+
+        val timelineDurationMs = ((project.totalFrames.coerceAtLeast(1) * 1_000L) / project.fps.coerceAtLeast(1))
+            .coerceAtLeast(100L)
+        val specs = computeVideoClipSpecs(realClips, timelineDurationMs)
+        if (specs.isEmpty()) {
+            return DrawExportStats(false, project.fps, 0, 0, 0, 0, true)
+        }
+
+        val exportFps = resolveDrawProjectOutputFps(project.fps, outputFpsMultiple)
+        val (outW, outH) = resolveOutputDimensions(
+            docWidth = project.canvasWidth,
+            docHeight = project.canvasHeight,
+            maxSafeWidth = hardwareProfile?.maxSafeWidth ?: 3840,
+            maxSafeHeight = hardwareProfile?.maxSafeHeight ?: 2160
+        )
+        val bgColorInt = project.resolvedBackgroundColorInt(Color.BLACK)
+
+        val snapshot = ImmutableCelExportSnapshot.capture(
+            project = project,
+            outWidth = outW,
+            outHeight = outH,
+            colorGradingState = colorGradingState
+        )
+        val celOverlay = CelTimelineBitmapOverlay(
+            snapshot = snapshot,
+            outputFps = exportFps,
+            previewCacheBudgetMb = hardwareProfile?.previewCacheBudgetMb ?: 128
+        )
+        var bgSwatchFile: File? = null
+
+        try {
+            if (outputFile.exists()) {
+                outputFile.delete()
+            }
+            outputFile.parentFile?.mkdirs()
+
+            val editedItems = mutableListOf<EditedMediaItem>()
+            val streamBoundaries = mutableListOf<Int>()
+            var coveredMs = 0L
+            val totalTargetOutputFrames = ((project.totalFrames.coerceAtLeast(1).toLong() * exportFps.toLong()) +
+                (project.fps.coerceAtLeast(1) / 2L)) / project.fps.coerceAtLeast(1).toLong()
+            val safeTotalFramesInt = totalTargetOutputFrames.toInt().coerceAtLeast(1)
+            var emittedFramesPlanned = 0
+
+            // Leading background gap if first clip starts later on timeline
+            val firstStartPct = realClips.minOf { it.startPct }.coerceIn(0f, 100f)
+            val leadGapMs = ((firstStartPct / 100f) * timelineDurationMs).roundToLong()
+            if (leadGapMs >= 80L) {
+                val swatch = bgSwatchFile ?: writeSolidBgSwatchPng(context, bgColorInt).also { bgSwatchFile = it }
+                val leadFrames = (((leadGapMs * exportFps) + 500L) / 1_000L).toInt().coerceIn(1, safeTotalFramesInt)
+                editedItems += buildBackgroundFillItem(swatch, leadGapMs, exportFps)
+                coveredMs += leadGapMs
+                emittedFramesPlanned = (emittedFramesPlanned + leadFrames).coerceAtMost(safeTotalFramesInt)
+                streamBoundaries += emittedFramesPlanned
+            }
+
+            for ((idx, spec) in specs.withIndex()) {
+                val remainingBudgetMs = (timelineDurationMs - coveredMs).coerceAtLeast(0L)
+                if (remainingBudgetMs < 50L) break
+
+                val clampedOutMs = spec.expectedOutputMs.coerceAtMost(remainingBudgetMs)
+                val clampedSrcEndMs = spec.clipStartMs + (clampedOutMs * spec.speed).roundToLong().coerceAtLeast(50L)
+                val itemSpec = spec.copy(
+                    clipEndMs = minOf(spec.clipEndMs, clampedSrcEndMs),
+                    expectedOutputMs = clampedOutMs
+                )
+                val isLastClipCoversTimelineEnd = idx == specs.lastIndex && (timelineDurationMs - (coveredMs + clampedOutMs)) < 80L
+                val plannedFrames = if (isLastClipCoversTimelineEnd) {
+                    (safeTotalFramesInt - emittedFramesPlanned).coerceAtLeast(1)
+                } else {
+                    (((clampedOutMs * exportFps) + 500L) / 1_000L).toInt()
+                        .coerceIn(1, (safeTotalFramesInt - emittedFramesPlanned).coerceAtLeast(1))
+                }
+                editedItems += buildDrawUnderlayMediaItem(
+                    spec = itemSpec,
+                    exportFps = exportFps,
+                    includeAudio = includeUnderlayAudio
+                )
+                coveredMs += clampedOutMs
+                emittedFramesPlanned = (emittedFramesPlanned + plannedFrames).coerceAtMost(safeTotalFramesInt)
+                streamBoundaries += emittedFramesPlanned
+            }
+
+            // Trailing background gap if underlay ends before DRAW totalFrames / project.fps
+            val tailGapMs = (timelineDurationMs - coveredMs).coerceAtLeast(0L)
+            if (tailGapMs >= 80L) {
+                val swatch = bgSwatchFile ?: writeSolidBgSwatchPng(context, bgColorInt).also { bgSwatchFile = it }
+                editedItems += buildBackgroundFillItem(swatch, tailGapMs, exportFps)
+                streamBoundaries += safeTotalFramesInt
+            } else if (streamBoundaries.isNotEmpty()) {
+                streamBoundaries[streamBoundaries.lastIndex] = safeTotalFramesInt
+            }
+
+            val tracks = if (includeUnderlayAudio) {
+                setOf(androidx.media3.common.C.TRACK_TYPE_AUDIO, androidx.media3.common.C.TRACK_TYPE_VIDEO)
+            } else {
+                setOf(androidx.media3.common.C.TRACK_TYPE_VIDEO)
+            }
+            val sequence = EditedMediaItemSequence.Builder(tracks)
+                .addItems(editedItems)
+                .build()
+
+            val compositionVideoEffects = listOf<Effect>(
+                BackgroundPadGlEffect(
+                    outWidth = outW,
+                    outHeight = outH,
+                    backgroundColorArgb = bgColorInt,
+                    targetFps = exportFps,
+                    targetFrameCount = safeTotalFramesInt,
+                    streamEndFrames = streamBoundaries.toIntArray()
+                ),
+                OverlayEffect(listOf<TextureOverlay>(celOverlay))
+            )
+
+            val composition = Composition.Builder(listOf(sequence))
+                .setEffects(Effects(emptyList(), compositionVideoEffects))
+                .build()
+
+            val ok = runTransformerOnMainLooper(
+                context = context.applicationContext,
+                composition = composition,
+                outputFile = outputFile,
+                onProgress = onProgress
+            )
+            return DrawExportStats(
+                success = ok,
+                outputFps = exportFps,
+                maxCacheEntries = celOverlay.maxCacheEntries,
+                peakCacheSize = celOverlay.peakCacheSizeObserved,
+                celRendersExecuted = celOverlay.rendersExecuted,
+                cacheHitsObserved = celOverlay.cacheHitsObserved,
+                snapshotReleasedInFinally = true
+            )
+        } finally {
+            celOverlay.disposeAllBitmaps()
+            bgSwatchFile?.let { file ->
+                runCatching { file.delete() }
+            }
+        }
+    }
+
+    private fun buildDrawUnderlayMediaItem(
+        spec: VideoClipExportSpec,
+        exportFps: Int,
+        includeAudio: Boolean
+    ): EditedMediaItem {
+        val mediaItemBuilder = MediaItem.Builder().setUri(toPlayableUri(spec.uri))
+        if (spec.clipEndMs > spec.clipStartMs) {
+            mediaItemBuilder.setClippingConfiguration(
+                MediaItem.ClippingConfiguration.Builder()
+                    .setStartPositionMs(spec.clipStartMs)
+                    .setEndPositionMs(spec.clipEndMs)
+                    .build()
+            )
+        }
+        // Keep per-item Effects empty so DefaultVideoFrameProcessor reuses Composition's
+        // BackgroundPadAndPacerShaderProgram continuously across split/gap transitions.
+        val itemBuilder = EditedMediaItem.Builder(mediaItemBuilder.build())
+            .setFrameRate(exportFps)
+            .setRemoveAudio(!includeAudio)
+            .setEffects(Effects.EMPTY)
+
+        if (abs(spec.speed - 1.0f) > 0.01f) {
+            itemBuilder.setSpeed(SpeedParameters(constantSpeedProvider(spec.speed), /* shouldMaintainPitch = */ true))
+        }
+        return itemBuilder.build()
+    }
+
+    private fun buildBackgroundFillItem(
+        swatchFile: File,
+        durationMs: Long,
+        exportFps: Int
+    ): EditedMediaItem {
+        val safeMs = durationMs.coerceAtLeast(80L)
+        val mediaItem = MediaItem.Builder()
+            .setUri(Uri.fromFile(swatchFile))
+            .setImageDurationMs(safeMs)
+            .build()
+        return EditedMediaItem.Builder(mediaItem)
+            .setDurationUs(safeMs * 1_000L)
+            .setFrameRate(exportFps)
+            .setRemoveAudio(true)
+            .setEffects(Effects.EMPTY)
+            .build()
+    }
+
+    private fun writeSolidBgSwatchPng(context: Context, colorArgb: Int): File {
+        val dir = File(context.cacheDir, "frameforge_exports").apply { mkdirs() }
+        val file = File(dir, "bg_swatch_${System.nanoTime()}.png")
+        val bmp = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888)
+        bmp.eraseColor(colorArgb or (0xFF shl 24))
+        try {
+            FileOutputStream(file).use { out ->
+                bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+            }
+        } finally {
+            if (!bmp.isRecycled) bmp.recycle()
+        }
+        return file
     }
 
     /** Caps oversized canvas dimensions inside hardware limits without upscaling smaller projects. */

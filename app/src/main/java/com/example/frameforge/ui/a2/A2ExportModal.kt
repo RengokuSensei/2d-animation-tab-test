@@ -61,6 +61,9 @@ fun A2ExportModal(
     hasVideoClip: Boolean = false,
     isPipPreviewActive: Boolean = false,
     isTransparentBackground: Boolean = false,
+    showUnderlayAudioToggle: Boolean = false,
+    includeUnderlayAudio: Boolean = true,
+    onIncludeUnderlayAudioChange: ((Boolean) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var format by remember { mutableStateOf(ExportFormat.MP4) }
@@ -183,6 +186,12 @@ fun A2ExportModal(
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Text(text = "Include Precision Grid", color = Color.White, fontSize = 11.sp)
                         Switch(checked = includeGrid, onCheckedChange = { includeGrid = it }, colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = A2Theme.Accent))
+                    }
+                    if (format == ExportFormat.MP4 && showUnderlayAudioToggle && hasVideoClip && onIncludeUnderlayAudioChange != null) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text(text = "Include Underlay Audio", color = Color.White, fontSize = 11.sp)
+                            Switch(checked = includeUnderlayAudio, onCheckedChange = onIncludeUnderlayAudioChange, colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = A2Theme.Mint))
+                        }
                     }
                 }
 

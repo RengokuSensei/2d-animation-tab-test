@@ -1292,5 +1292,106 @@ class FrameForgeUnitTest {
         assertEquals(listOf("1"), com.example.frameforge.ui.theme.StudioTheme.filterAndSearchProjects(summaries, com.example.frameforge.model.ProjectType.DRAW, "walk").map { it.id })
         assertTrue(com.example.frameforge.ui.theme.StudioTheme.filterAndSearchProjects(summaries, com.example.frameforge.model.ProjectType.VIDEO, "walk").isEmpty())
     }
+
+    @Test
+    fun testDrawUnderlayExportFpsCacheAndSnapshotIsolation() {
+        // DRAW projects strictly lock to project.fps unless integer multiples specified
+        assertEquals(12, com.example.frameforge.media.Media3ExportEngine.resolveDrawProjectOutputFps(12, integerMultiple = 1))
+        assertEquals(24, com.example.frameforge.media.Media3ExportEngine.resolveDrawProjectOutputFps(24, integerMultiple = 1))
+        assertEquals(60, com.example.frameforge.media.Media3ExportEngine.resolveDrawProjectOutputFps(12, integerMultiple = 5))
+
+        // Cache budget & lookahead formula: 1080p 12->60 gets 7 entries; 4K respects 128MB memory budget
+        assertEquals(
+            7,
+            com.example.frameforge.media.CelTimelineBitmapOverlay.resolveCelCacheCapacity(
+                projectFps = 12,
+                outputFps = 60,
+                width = 1920,
+                height = 1080,
+                previewCacheBudgetMb = 128
+            )
+        )
+        assertEquals(
+            4,
+            com.example.frameforge.media.CelTimelineBitmapOverlay.resolveCelCacheCapacity(
+                projectFps = 24,
+                outputFps = 24,
+                width = 3840,
+                height = 2160,
+                previewCacheBudgetMb = 128
+            )
+        )
+
+        // 9:16 portrait video centered inside 16:9 canvas must leave horizontal pillars
+        val vp = com.example.frameforge.media.BackgroundPadGlEffect.computeFittedViewport(
+            inputWidth = 360,
+            inputHeight = 640,
+            outWidth = 640,
+            outHeight = 360
+        )
+        assertTrue("Expected left pillar padding (${vp[0]} > 150)", vp[0] > 150)
+        assertEquals(360, vp[3])
+
+        // Snapshot deep-copy isolation against live project mutations + 12->60 cel timestamp mapping
+        val mutablePoints = mutableListOf(com.example.frameforge.model.StrokePoint(100f, 100f, 1.0f))
+        val drawProj = com.example.frameforge.model.AnimationProject(
+            projectType = com.example.frameforge.model.ProjectType.DRAW,
+            canvasWidth = 640,
+            canvasHeight = 360,
+            fps = 12,
+            totalFrames = 24,
+            cels = listOf(
+                com.example.frameforge.model.DrawingCel(
+                    frameIndex = 0,
+                    layerId = "l1",
+                    strokes = listOf(
+                        com.example.frameforge.model.DrawingStroke(
+                            points = mutablePoints,
+                            colorArgb = android.graphics.Color.RED,
+                            size = 8f,
+                            opacity = 1.0f,
+                            toolType = com.example.frameforge.model.ToolType.PEN
+                        )
+                    )
+                )
+            ),
+            videoTrack = com.example.frameforge.model.VideoRotoscopingTrack(
+                isEnabled = true,
+                clips = listOf(A2VideoClip(id = "u1", isCustomVideo = true, videoUri = "/tmp/u.mp4"))
+            )
+        )
+        val snap = com.example.frameforge.media.ImmutableCelExportSnapshot.capture(
+            project = drawProj,
+            outWidth = 640,
+            outHeight = 360,
+            colorGradingState = com.example.frameforge.cinema.ColorGradingState()
+        )
+        mutablePoints.clear() // Mutate source after capture
+        assertEquals(1, snap.celsByFrame[0]?.firstOrNull()?.strokes?.firstOrNull()?.points?.size)
+        assertEquals(0, snap.celFrameIndexForPtsUs(66_666L)) // Frame 4 @ 60fps -> cel 0
+        assertEquals(1, snap.celFrameIndexForPtsUs(83_333L)) // Frame 5 @ 60fps -> cel 1
+        assertTrue(com.example.frameforge.media.ExportRouter.shouldUseMedia3DrawUnderlayExport(drawProj, useMedia3Export = true))
+        assertFalse(com.example.frameforge.media.ExportRouter.shouldUseMedia3DrawUnderlayExport(drawProj, useMedia3Export = false))
+
+        // Value equality ensures Media3 DefaultVideoFrameProcessor reuses BackgroundPadAndPacerShaderProgram across split clips
+        val padA = com.example.frameforge.media.BackgroundPadGlEffect(
+            outWidth = 640,
+            outHeight = 360,
+            backgroundColorArgb = android.graphics.Color.WHITE,
+            targetFps = 24,
+            targetFrameCount = 48,
+            streamEndFrames = intArrayOf(24, 48)
+        )
+        val padB = com.example.frameforge.media.BackgroundPadGlEffect(
+            outWidth = 640,
+            outHeight = 360,
+            backgroundColorArgb = android.graphics.Color.WHITE,
+            targetFps = 24,
+            targetFrameCount = 48,
+            streamEndFrames = intArrayOf(24, 48)
+        )
+        assertEquals(padA, padB)
+        assertEquals(padA.hashCode(), padB.hashCode())
+    }
 }
 

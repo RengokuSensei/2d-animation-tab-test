@@ -30,6 +30,16 @@ object ExportRouter {
         return project.projectType == ProjectType.VIDEO
     }
 
+    fun shouldUseMedia3DrawUnderlayExport(
+        project: AnimationProject,
+        useMedia3Export: Boolean = BuildConfig.USE_MEDIA3_EXPORT
+    ): Boolean {
+        if (!useMedia3Export) return false
+        val hasRealClips = project.videoTrack.clips.any { it.isCustomVideo && !it.videoUri.isNullOrBlank() }
+        if (!hasRealClips) return false
+        return project.projectType == ProjectType.DRAW
+    }
+
     suspend fun exportProjectToMp4(
         context: Context,
         project: AnimationProject,
@@ -39,6 +49,8 @@ object ExportRouter {
         stickerOpacity: Float = 1.0f,
         stickerFlipH: Boolean = false,
         stickerFlipV: Boolean = false,
+        includeUnderlayAudio: Boolean = true,
+        outputFpsMultiple: Int = 1,
         useMedia3Export: Boolean = BuildConfig.USE_MEDIA3_EXPORT,
         onProgress: ((current: Int, total: Int) -> Unit)? = null
     ): File? {
@@ -62,9 +74,26 @@ object ExportRouter {
                 }
             )
             if (ok) return outFile
+        } else if (shouldUseMedia3DrawUnderlayExport(project, useMedia3Export)) {
+            val exportDir = File(context.cacheDir, "frameforge_exports").apply { mkdirs() }
+            val outFile = File(exportDir, "frameforge_${System.currentTimeMillis()}.mp4")
+            val total = project.totalFrames.coerceAtLeast(1)
+            val stats = Media3ExportEngine.exportDrawProjectWithUnderlay(
+                context = context,
+                project = project,
+                outputFile = outFile,
+                hardwareProfile = hwProfile,
+                colorGradingState = colorGradingState,
+                includeUnderlayAudio = includeUnderlayAudio,
+                outputFpsMultiple = outputFpsMultiple,
+                onProgress = { fraction ->
+                    onProgress?.invoke((fraction * total).toInt().coerceIn(0, total), total)
+                }
+            )
+            if (stats.success) return outFile
         }
 
-        // Legacy / Drawing-only verified Mp4Encoder streaming path (also preserves DRAW until 3B-2B)
+        // Legacy / Drawing-only verified Mp4Encoder streaming path (also fallback when flag disabled)
         return storage.exportMp4Streaming(
             width = project.canvasWidth,
             height = project.canvasHeight,
