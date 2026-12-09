@@ -9,14 +9,87 @@ import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
 import android.util.LruCache
+import com.example.frameforge.media.IVideoRenderer
+import com.example.frameforge.media.VideoFrameSample
+import com.example.frameforge.media.VideoPrepareState
+import com.example.frameforge.model.A2VideoClip
 import com.example.frameforge.model.VideoRotoscopingTrack
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlin.math.min
 
 /**
  * Video Rotoscoping & PiP Stage Renderer.
- * Decodes and renders imported custom video clips without blocking the UI thread.
+ * Implements [IVideoRenderer] using [VideoFrameCache] as synchronous export / legacy fallback.
  */
-object RotoscopingEngine {
+object RotoscopingEngine : IVideoRenderer {
+
+    private val _prepareState = MutableStateFlow(VideoPrepareState.IDLE)
+    override val prepareState: StateFlow<VideoPrepareState> = _prepareState.asStateFlow()
+
+    override val frameRevision: StateFlow<Long>
+        get() = VideoFrameCache.decodeRevision
+
+    private val _activeVideoSize = MutableStateFlow<Pair<Int, Int>?>(null)
+    override val activeVideoSize: StateFlow<Pair<Int, Int>?> = _activeVideoSize.asStateFlow()
+
+    override fun resolveActiveClip(
+        frameIndex: Int,
+        totalFrames: Int,
+        track: VideoRotoscopingTrack
+    ): A2VideoClip? {
+        if (!track.isEnabled || !track.pipTransform.isVisible || track.clips.isEmpty()) return null
+        val safeTotal = totalFrames.coerceAtLeast(1)
+        val playPct = if (safeTotal > 1) {
+            (frameIndex.toFloat() / (safeTotal - 1)) * 100f
+        } else 0f
+        val realClips = track.clips.filter { it.isCustomVideo && !it.videoUri.isNullOrBlank() }
+        if (realClips.isEmpty()) return null
+        return realClips.find { playPct in it.startPct..it.endPct }
+            ?: realClips.find { it.id == track.selectedClipId }
+            ?: realClips.firstOrNull()
+    }
+
+    override fun computeSourceTimeUs(
+        clip: A2VideoClip,
+        frameIndex: Int,
+        totalFrames: Int,
+        fps: Int
+    ): Long = VideoFrameCache.computeSourceTimeUs(clip, frameIndex, totalFrames, fps)
+
+    override fun getFrame(
+        context: Context?,
+        clip: A2VideoClip,
+        sourceTimeUs: Long,
+        syncForExport: Boolean
+    ): VideoFrameSample {
+        val clipUri = clip.videoUri ?: return VideoFrameSample(
+            bitmap = null,
+            sourceTimeUs = sourceTimeUs,
+            state = VideoPrepareState.IDLE,
+            isStaleLastValidFrame = false
+        )
+        val bmp = if (context != null) {
+            if (syncForExport) {
+                VideoFrameCache.getFrameSyncForExport(context, clipUri, sourceTimeUs, exactSeek = true)
+            } else {
+                VideoFrameCache.peekOrRequestAsync(context, clipUri, sourceTimeUs, exactSeek = false)
+            }
+        } else null
+        if (bmp != null && !bmp.isRecycled) {
+            _activeVideoSize.value = bmp.width to bmp.height
+            _prepareState.value = VideoPrepareState.READY
+        } else if (context != null) {
+            _prepareState.value = VideoPrepareState.BUFFERING
+        }
+        return VideoFrameSample(
+            bitmap = bmp,
+            sourceTimeUs = sourceTimeUs,
+            state = _prepareState.value,
+            isStaleLastValidFrame = false
+        )
+    }
 
     private val referenceCache = LruCache<Int, Bitmap>(16)
 
@@ -37,7 +110,7 @@ object RotoscopingEngine {
      * When [syncForExport] is false (UI preview), relies strictly on non-blocking cache lookups
      * and background async decoding so Compose draw passes never hitch or ANR.
      */
-    fun renderVideoStagePiP(
+    override fun renderVideoStagePiP(
         canvas: Canvas,
         docWidth: Int,
         docHeight: Int,
@@ -45,23 +118,11 @@ object RotoscopingEngine {
         totalFrames: Int,
         fps: Int,
         track: VideoRotoscopingTrack,
-        context: Context? = null,
-        syncForExport: Boolean = false
+        context: Context?,
+        syncForExport: Boolean
     ) {
-        if (!track.isEnabled || !track.pipTransform.isVisible || track.clips.isEmpty()) return
-
         val safeTotal = totalFrames.coerceAtLeast(1)
-        val playPct = if (safeTotal > 1) {
-            (frameIndex.toFloat() / (safeTotal - 1)) * 100f
-        } else 0f
-
-        val realClips = track.clips.filter { it.isCustomVideo && !it.videoUri.isNullOrBlank() }
-        if (realClips.isEmpty()) return
-
-        val activeClip = realClips.find { playPct in it.startPct..it.endPct }
-            ?: realClips.find { it.id == track.selectedClipId }
-            ?: realClips.firstOrNull()
-            ?: return
+        val activeClip = resolveActiveClip(frameIndex, safeTotal, track) ?: return
 
         val isUnderlay = track.pipTransform.isUnderlayMode || track.isUnderlay
         val dstRect = if (isUnderlay) {
@@ -77,21 +138,19 @@ object RotoscopingEngine {
             )
         }
 
-        val clipUri = activeClip.videoUri ?: return
-        val sourceTimeUs = VideoFrameCache.computeSourceTimeUs(
+        val sourceTimeUs = computeSourceTimeUs(
             clip = activeClip,
             frameIndex = frameIndex,
             totalFrames = safeTotal,
             fps = fps
         )
 
-        val videoBmp = if (context != null) {
-            if (syncForExport) {
-                VideoFrameCache.getFrameSyncForExport(context, clipUri, sourceTimeUs, exactSeek = true)
-            } else {
-                VideoFrameCache.peekOrRequestAsync(context, clipUri, sourceTimeUs, exactSeek = false)
-            }
-        } else null
+        val videoBmp = getFrame(
+            context = context,
+            clip = activeClip,
+            sourceTimeUs = sourceTimeUs,
+            syncForExport = syncForExport
+        ).bitmap
 
         canvas.save()
         if (!isUnderlay) {
@@ -166,8 +225,10 @@ object RotoscopingEngine {
         // Deliberately no-op so user drawings are never obscured by procedural placeholder silhouettes.
     }
 
-    fun clearCache() {
+    override fun clearCache() {
         referenceCache.evictAll()
         VideoFrameCache.clear()
+        _prepareState.value = VideoPrepareState.IDLE
+        _activeVideoSize.value = null
     }
 }
