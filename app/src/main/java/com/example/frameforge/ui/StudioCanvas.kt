@@ -74,6 +74,7 @@ import com.example.frameforge.engine.VideoFrameCache
 import com.example.frameforge.model.AdjustmentState
 import com.example.frameforge.model.AdjustmentType
 import com.example.frameforge.model.AnimationProject
+import com.example.frameforge.model.CanvasBackgroundPreset
 import com.example.frameforge.model.DrawingStroke
 import com.example.frameforge.model.JointWorldTransform
 import com.example.frameforge.model.OnionSkinConfig
@@ -102,6 +103,7 @@ fun StudioCanvas(
     selectedBoneId: String?,
     isIkMode: Boolean,
     isCanvasLocked: Boolean = false,
+    readOnlyPreview: Boolean = false,
     paperPreset: CanvasPaperPreset = CanvasPaperPreset.HEAVYWEIGHT,
     isGridEnabled: Boolean = false,
     gridType: GridType = GridType.NO_GRID,
@@ -250,12 +252,13 @@ fun StudioCanvas(
                     val activeIdx = decision.activePointerIndex
                         .coerceIn(0, (motionEvent.pointerCount - 1).coerceAtLeast(0))
                     val isStylus = decision.isStylus
-                    val reject = decision.shouldRejectDraw
+                    val reject = readOnlyPreview || decision.shouldRejectDraw
                     val activeX = motionEvent.getX(activeIdx)
                     val activeY = motionEvent.getY(activeIdx)
                     val activePressure = motionEvent.getPressure(activeIdx)
 
-                    val isFingerPan = !isStylus &&
+                    val isFingerPan = !readOnlyPreview &&
+                        !isStylus &&
                         !decision.isStylusNearby &&
                         !decision.hasAnyPalmContact &&
                         (fingerTouchMode == FingerTouchMode.PAN)
@@ -454,23 +457,59 @@ fun StudioCanvas(
                     rotate(degrees = rotationAngle, pivot = Offset(cx, cy))
                 }
             }) {
-            // Drop shadow behind paper
+            // Drop shadow behind canvas
             drawRect(
                 color = Color(0x88000000),
                 topLeft = Offset(docLeft + 6f * scale, docTop + 10f * scale),
                 size = Size(docWidth, docHeight)
             )
 
-            // Authentic Concepts Paper base
-            drawRect(
-                color = paperPreset.color,
-                topLeft = Offset(docLeft, docTop),
-                size = Size(docWidth, docHeight)
-            )
+            // Canvas Background Base (transparent checkerboard, project custom color, or paper override)
+            if (project.backgroundPreset == CanvasBackgroundPreset.TRANSPARENT) {
+                drawRect(
+                    color = Color(0xFF1E222B),
+                    topLeft = Offset(docLeft, docTop),
+                    size = Size(docWidth, docHeight)
+                )
+                val cellPx = (28f * scale).coerceAtLeast(10f)
+                val cols = (docWidth / cellPx).toInt() + 1
+                val rows = (docHeight / cellPx).toInt() + 1
+                for (r in 0 until rows) {
+                    for (c in 0 until cols) {
+                        if ((r + c) % 2 == 0) {
+                            val x = docLeft + c * cellPx
+                            val y = docTop + r * cellPx
+                            val w = minOf(cellPx, docLeft + docWidth - x)
+                            val h = minOf(cellPx, docTop + docHeight - y)
+                            if (w > 0f && h > 0f) {
+                                drawRect(
+                                    color = Color(0xFF2B303D),
+                                    topLeft = Offset(x, y),
+                                    size = Size(w, h)
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
+                val baseBgColor = if (paperPreset != CanvasPaperPreset.HEAVYWEIGHT) {
+                    paperPreset.color
+                } else {
+                    Color(project.backgroundColorArgb.toInt())
+                }
+                drawRect(
+                    color = baseBgColor,
+                    topLeft = Offset(docLeft, docTop),
+                    size = Size(docWidth, docHeight)
+                )
+            }
 
             // Canvas border
             drawRect(
-                color = if (paperPreset == CanvasPaperPreset.DARK_CINEMA) Color(0xFF38BDF8).copy(alpha = 0.4f) else Color(0x33000000),
+                color = if (paperPreset == CanvasPaperPreset.DARK_CINEMA ||
+                    project.backgroundPreset == CanvasBackgroundPreset.PURE_BLACK ||
+                    project.backgroundPreset == CanvasBackgroundPreset.DARK_SLATE
+                ) Color(0xFF38BDF8).copy(alpha = 0.4f) else Color(0x33000000),
                 topLeft = Offset(docLeft, docTop),
                 size = Size(docWidth, docHeight),
                 style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.5f)

@@ -61,11 +61,13 @@ import com.example.frameforge.model.AnimationNodeType
 import com.example.frameforge.model.BlendModeType
 import com.example.frameforge.model.BrushCategory
 import com.example.frameforge.model.BrushDefinition
+import com.example.frameforge.model.CanvasBackgroundPreset
 import com.example.frameforge.model.CanvasResolutionPreset
 import com.example.frameforge.model.ColorPickerTab
 import com.example.frameforge.model.GraphNode
 import com.example.frameforge.model.PalmRejectionMode
 import com.example.frameforge.model.PressureCurve
+import com.example.frameforge.model.ProjectType
 import com.example.frameforge.model.SelectionMode
 import com.example.frameforge.model.SelectionState
 import com.example.frameforge.model.TransformMode
@@ -952,20 +954,51 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun createNewProject(name: String, width: Int = 1280, height: Int = 720, fps: Int = 24) {
+    fun listProjectSummaries(): List<com.example.frameforge.export.SavedProjectSummary> {
+        return storage.listProjectSummaries()
+    }
+
+    fun createNewProject(
+        name: String,
+        width: Int = 1920,
+        height: Int = 1080,
+        fps: Int = 24,
+        totalFrames: Int = 24,
+        projectType: ProjectType = ProjectType.DRAW,
+        aspectRatioLabel: String = "16:9",
+        backgroundPreset: CanvasBackgroundPreset = if (projectType == ProjectType.VIDEO) {
+            CanvasBackgroundPreset.PURE_BLACK
+        } else {
+            CanvasBackgroundPreset.STUDIO_PAPER
+        },
+        backgroundColorArgb: Long = backgroundPreset.colorArgb
+    ) {
         pushHistory()
+        val safeFrames = totalFrames.coerceIn(1, 7200)
         val newProj = AnimationProject(
-            name = name.ifBlank { "New Animation" },
-            canvasWidth = width,
-            canvasHeight = height,
-            fps = fps,
-            totalFrames = 24
+            projectType = projectType,
+            name = name.ifBlank {
+                if (projectType == ProjectType.VIDEO) "Video Sequence" else "New Animation"
+            },
+            aspectRatioLabel = aspectRatioLabel,
+            canvasWidth = width.coerceIn(320, 3840),
+            canvasHeight = height.coerceIn(240, 3840),
+            fps = fps.coerceIn(1, 60),
+            totalFrames = safeFrames,
+            backgroundPreset = backgroundPreset,
+            backgroundColorArgb = backgroundColorArgb
         )
-        val initialCels = mutableListOf<DrawingCel>()
-        newProj.layers.forEach { layer ->
-            for (f in 0 until newProj.totalFrames) {
-                initialCels.add(DrawingCel(frameIndex = f, layerId = layer.id))
+        val initialCels = if (projectType == ProjectType.DRAW) {
+            val cels = mutableListOf<DrawingCel>()
+            val celFrames = safeFrames.coerceAtMost(240)
+            newProj.layers.forEach { layer ->
+                for (f in 0 until celFrames) {
+                    cels.add(DrawingCel(frameIndex = f, layerId = layer.id))
+                }
             }
+            cels
+        } else {
+            emptyList()
         }
         _project.value = newProj.copy(cels = initialCels)
         _currentFrame.value = 0
@@ -973,14 +1006,14 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         undoStack.clear()
         redoStack.clear()
         syncUndoRedoState()
-        showStatus("Created new project: ${newProj.name}")
+        showStatus("Created ${projectType.label}: ${newProj.name}")
     }
 
     fun exportGif(withBackground: Boolean = true, onComplete: (File?) -> Unit) {
         viewModelScope.launch(Dispatchers.IO) {
             withContext(Dispatchers.Main) { showStatus("Rendering GIF frames...") }
             val p = _project.value
-            val bgColor = if (withBackground) android.graphics.Color.WHITE else null
+            val bgColor = if (withBackground) p.resolvedNullableBackgroundColorInt() else null
 
             val file = storage.exportGifStreaming(
                 totalFrames = p.totalFrames,
@@ -1041,7 +1074,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     frameIndex = frameIndex,
                     layers = p.layers,
                     cels = p.cels,
-                    backgroundColor = android.graphics.Color.WHITE,
+                    backgroundColor = p.resolvedNullableBackgroundColorInt(),
                     pdfTrack = p.pdfTrack,
                     totalFrames = p.totalFrames
                 )
@@ -1083,7 +1116,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     frameIndex = frameIndex,
                     layers = p.layers,
                     cels = p.cels,
-                    backgroundColor = android.graphics.Color.WHITE,
+                    backgroundColor = p.resolvedBackgroundColorInt(),
                     pdfTrack = p.pdfTrack,
                     totalFrames = p.totalFrames,
                     videoTrack = p.videoTrack,
@@ -1129,7 +1162,11 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     frameIndex = _currentFrame.value,
                     layers = p.layers,
                     cels = p.cels,
-                    backgroundColor = android.graphics.Color.WHITE,
+                    backgroundColor = if (format == com.example.frameforge.ui.a2.ExportFormat.PNG) {
+                        p.resolvedNullableBackgroundColorInt()
+                    } else {
+                        p.resolvedBackgroundColorInt()
+                    },
                     pdfTrack = p.pdfTrack,
                     totalFrames = p.totalFrames,
                     videoTrack = p.videoTrack,
@@ -1185,7 +1222,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 frameIndex = f,
                 layers = p.layers,
                 cels = p.cels,
-                backgroundColor = android.graphics.Color.WHITE,
+                backgroundColor = p.resolvedNullableBackgroundColorInt(),
                 pdfTrack = p.pdfTrack,
                 totalFrames = p.totalFrames
             )

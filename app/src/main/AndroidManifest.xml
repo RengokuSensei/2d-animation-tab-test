@@ -22,7 +22,7 @@
             android:label="@string/app_name"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
             android:windowSoftInputMode="adjustResize"
-            android:theme="@style/Theme.MyApplication">
+            android:theme="@style/Theme.FrameForge.Splash">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
 

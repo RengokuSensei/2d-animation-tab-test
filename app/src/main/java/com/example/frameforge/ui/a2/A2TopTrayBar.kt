@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FilterDrama
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.PictureAsPdf
@@ -90,6 +91,8 @@ fun A2TopTrayBar(
     onOpenLogs: () -> Unit = {},
     onSaveProject: () -> Unit = {},
     onOpenProjectsGallery: () -> Unit = {},
+    onNavigateHome: () -> Unit = {},
+    isVideoWorkspace: Boolean = false,
     onToggleZenMode: () -> Unit,
     onExportMp4: () -> Unit,
     modifier: Modifier = Modifier
@@ -103,7 +106,7 @@ fun A2TopTrayBar(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // LEFT PILL: Project Title, Pages, PDF Shelf, Photo Inspector
+        // LEFT PILL: Home, Gallery, Save, Title & Reference Helpers
         GlassPill(
             cornerRadius = 16.dp,
             elevation = 10.dp
@@ -113,6 +116,19 @@ fun A2TopTrayBar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                // Home Dashboard
+                IconButton(
+                    onClick = onNavigateHome,
+                    modifier = Modifier.size(26.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Home,
+                        contentDescription = "Home Dashboard",
+                        tint = Color.White,
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
+
                 // Projects Gallery
                 IconButton(
                     onClick = onOpenProjectsGallery,
@@ -149,82 +165,100 @@ fun A2TopTrayBar(
                     modifier = Modifier.padding(horizontal = 4.dp)
                 )
 
-                // Pages Stepper Pill (P1/3)
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Color.White.copy(alpha = 0.08f))
-                        .clickable { onOpenPagesPopover() }
-                        .padding(horizontal = 6.dp, vertical = 3.dp)
-                ) {
-                    Text(
-                        text = "P$currentPage/$totalPages",
-                        color = A2Theme.TextSecondary,
-                        fontSize = 10.sp,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-
-                // PDF Shelf Toggle Button
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(if (isPdfShelfOpen) A2Theme.Amber.copy(alpha = 0.25f) else Color.White.copy(alpha = 0.08f))
-                        .border(
-                            1.dp,
-                            if (isPdfShelfOpen) A2Theme.Amber.copy(alpha = 0.5f) else Color.Transparent,
-                            RoundedCornerShape(8.dp)
-                        )
-                        .clickable { onTogglePdfShelf() }
-                        .padding(horizontal = 7.dp, vertical = 3.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                // Pages Stepper Pill (Drawing workspace only)
+                if (!isVideoWorkspace) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color.White.copy(alpha = 0.08f))
+                            .clickable { onOpenPagesPopover() }
+                            .padding(horizontal = 6.dp, vertical = 3.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.PictureAsPdf,
-                            contentDescription = "PDF Ref",
-                            tint = A2Theme.Amber,
-                            modifier = Modifier.size(12.dp)
-                        )
                         Text(
-                            text = "PDF",
-                            color = A2Theme.Amber,
+                            text = "P$currentPage/$totalPages",
+                            color = A2Theme.TextSecondary,
                             fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.SemiBold
                         )
                     }
-                }
 
-                // Photo Inspector Toggle Button
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(if (isPhotoInspectorOpen) A2Theme.Teal.copy(alpha = 0.25f) else Color.White.copy(alpha = 0.08f))
-                        .border(
-                            1.dp,
-                            if (isPhotoInspectorOpen) A2Theme.Teal.copy(alpha = 0.5f) else Color.Transparent,
-                            RoundedCornerShape(8.dp)
-                        )
-                        .clickable { onTogglePhotoInspector() }
-                        .padding(horizontal = 7.dp, vertical = 3.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    // PDF Shelf Toggle Button
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (isPdfShelfOpen) A2Theme.Amber.copy(alpha = 0.25f) else Color.White.copy(alpha = 0.08f))
+                            .border(
+                                1.dp,
+                                if (isPdfShelfOpen) A2Theme.Amber.copy(alpha = 0.5f) else Color.Transparent,
+                                RoundedCornerShape(8.dp)
+                            )
+                            .clickable { onTogglePdfShelf() }
+                            .padding(horizontal = 7.dp, vertical = 3.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.AddPhotoAlternate,
-                            contentDescription = "Photo Ref",
-                            tint = A2Theme.Teal,
-                            modifier = Modifier.size(12.dp)
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.PictureAsPdf,
+                                contentDescription = "PDF Ref",
+                                tint = A2Theme.Amber,
+                                modifier = Modifier.size(12.dp)
+                            )
+                            Text(
+                                text = "PDF",
+                                color = A2Theme.Amber,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+
+                    // Photo Inspector Toggle Button
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (isPhotoInspectorOpen) A2Theme.Teal.copy(alpha = 0.25f) else Color.White.copy(alpha = 0.08f))
+                            .border(
+                                1.dp,
+                                if (isPhotoInspectorOpen) A2Theme.Teal.copy(alpha = 0.5f) else Color.Transparent,
+                                RoundedCornerShape(8.dp)
+                            )
+                            .clickable { onTogglePhotoInspector() }
+                            .padding(horizontal = 7.dp, vertical = 3.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.AddPhotoAlternate,
+                                contentDescription = "Photo Ref",
+                                tint = A2Theme.Teal,
+                                modifier = Modifier.size(12.dp)
+                            )
+                            Text(
+                                text = "Ref",
+                                color = A2Theme.Teal,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(A2Theme.Mint.copy(alpha = 0.16f))
+                            .border(1.dp, A2Theme.Mint.copy(alpha = 0.4f), RoundedCornerShape(8.dp))
+                            .padding(horizontal = 7.dp, vertical = 3.dp)
+                    ) {
                         Text(
-                            text = "Ref",
-                            color = A2Theme.Teal,
-                            fontSize = 10.sp,
+                            text = "VIDEO EDITOR",
+                            color = A2Theme.Mint,
+                            fontSize = 9.5.sp,
+                            fontFamily = FontFamily.Monospace,
                             fontWeight = FontWeight.Bold
                         )
                     }
@@ -232,7 +266,7 @@ fun A2TopTrayBar(
             }
         }
 
-        // CENTER PILL: Mode Switcher (Draw, Nodes, Velocity, Grade, 3D Stage)
+        // CENTER PILL: Mode Switcher (Draw/Monitor, Nodes, Velocity, Grade, 3D Stage)
         GlassPill(
             cornerRadius = 16.dp,
             elevation = 12.dp
@@ -242,8 +276,14 @@ fun A2TopTrayBar(
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                A2StudioMode.values().forEach { mode ->
+                val modes = if (isVideoWorkspace) {
+                    listOf(A2StudioMode.DRAW, A2StudioMode.VELOCITY, A2StudioMode.GRADE, A2StudioMode.STAGE_3D)
+                } else {
+                    A2StudioMode.values().toList()
+                }
+                modes.forEach { mode ->
                     val isSel = (mode == currentMode)
+                    val modeText = if (isVideoWorkspace && mode == A2StudioMode.DRAW) "Monitor" else mode.label
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(10.dp))
@@ -252,7 +292,7 @@ fun A2TopTrayBar(
                             .padding(horizontal = 10.dp, vertical = 5.dp)
                     ) {
                         Text(
-                            text = mode.label,
+                            text = modeText,
                             color = if (isSel) A2Theme.Ink950 else A2Theme.TextSecondary,
                             fontSize = 11.sp,
                             fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium
@@ -300,101 +340,104 @@ fun A2TopTrayBar(
                     )
                 }
 
-                // Onion Popover Toggle
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(if (isOnionActive) A2Theme.Accent.copy(alpha = 0.2f) else Color.White.copy(alpha = 0.08f))
-                        .clickable { onToggleOnionPopover() }
-                        .padding(horizontal = 6.dp, vertical = 3.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                // Onion & Layers (Drawing workspace)
+                if (!isVideoWorkspace) {
+                    // Onion Popover Toggle
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (isOnionActive) A2Theme.Accent.copy(alpha = 0.2f) else Color.White.copy(alpha = 0.08f))
+                            .clickable { onToggleOnionPopover() }
+                            .padding(horizontal = 6.dp, vertical = 3.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Visibility,
-                            contentDescription = "Onion",
-                            tint = if (isOnionActive) A2Theme.Accent else A2Theme.TextSecondary,
-                            modifier = Modifier.size(12.dp)
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Visibility,
+                                contentDescription = "Onion",
+                                tint = if (isOnionActive) A2Theme.Accent else A2Theme.TextSecondary,
+                                modifier = Modifier.size(12.dp)
+                            )
+                            Text(
+                                text = "Onion",
+                                color = if (isOnionActive) A2Theme.Accent else A2Theme.TextSecondary,
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+
+                    // Layers Popover Toggle (e.g. 3L)
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color.White.copy(alpha = 0.08f))
+                            .clickable { onToggleLayersPopover() }
+                            .padding(horizontal = 6.dp, vertical = 3.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Layers,
+                                contentDescription = "Layers",
+                                tint = A2Theme.Amber,
+                                modifier = Modifier.size(12.dp)
+                            )
+                            Text(
+                                text = "${layerCount}L",
+                                color = A2Theme.TextPrimary,
+                                fontSize = 9.5.sp,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+
+                    // Canvas Rotation Angle Button
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color.White.copy(alpha = 0.08f))
+                            .clickable { onRotateCanvas() }
+                            .padding(horizontal = 6.dp, vertical = 3.dp)
+                    ) {
                         Text(
-                            text = "Onion",
-                            color = if (isOnionActive) A2Theme.Accent else A2Theme.TextSecondary,
+                            text = "${rotationAngle.toInt()}°",
+                            color = A2Theme.TextSecondary,
                             fontSize = 9.5.sp,
-                            fontWeight = FontWeight.Medium
+                            fontFamily = FontFamily.Monospace
                         )
                     }
-                }
 
-                // Layers Popover Toggle (e.g. 3L)
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Color.White.copy(alpha = 0.08f))
-                        .clickable { onToggleLayersPopover() }
-                        .padding(horizontal = 6.dp, vertical = 3.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    // Stylus Settings Button
+                    IconButton(
+                        onClick = onOpenStylusSettings,
+                        modifier = Modifier.size(28.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Layers,
-                            contentDescription = "Layers",
+                            imageVector = Icons.Default.Edit,
+                            contentDescription = "Stylus & Palm Rejection",
                             tint = A2Theme.Amber,
-                            modifier = Modifier.size(12.dp)
-                        )
-                        Text(
-                            text = "${layerCount}L",
-                            color = A2Theme.TextPrimary,
-                            fontSize = 9.5.sp,
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Bold
+                            modifier = Modifier.size(14.dp)
                         )
                     }
-                }
 
-                // Canvas Rotation Angle Button
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Color.White.copy(alpha = 0.08f))
-                        .clickable { onRotateCanvas() }
-                        .padding(horizontal = 6.dp, vertical = 3.dp)
-                ) {
-                    Text(
-                        text = "${rotationAngle.toInt()}°",
-                        color = A2Theme.TextSecondary,
-                        fontSize = 9.5.sp,
-                        fontFamily = FontFamily.Monospace
-                    )
-                }
-
-                // Stylus Settings Button
-                IconButton(
-                    onClick = onOpenStylusSettings,
-                    modifier = Modifier.size(28.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Edit,
-                        contentDescription = "Stylus & Palm Rejection",
-                        tint = A2Theme.Amber,
-                        modifier = Modifier.size(14.dp)
-                    )
-                }
-
-                // Object Library Button
-                IconButton(
-                    onClick = onOpenObjectLibrary,
-                    modifier = Modifier.size(28.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Widgets,
-                        contentDescription = "Object Library",
-                        tint = A2Theme.Purple,
-                        modifier = Modifier.size(15.dp)
-                    )
+                    // Object Library Button
+                    IconButton(
+                        onClick = onOpenObjectLibrary,
+                        modifier = Modifier.size(28.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Widgets,
+                            contentDescription = "Object Library",
+                            tint = A2Theme.Purple,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
                 }
 
                 // Logs Taker Modal Button

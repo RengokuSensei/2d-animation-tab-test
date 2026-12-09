@@ -9,6 +9,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.FileProvider
+import kotlinx.coroutines.launch
 import com.example.frameforge.log.AppLogger
 import com.example.frameforge.ui.popovers.PdfImportDialog
 import androidx.compose.animation.AnimatedVisibility
@@ -71,6 +72,8 @@ import com.example.frameforge.viewmodel.StudioViewModel
 @Composable
 fun A2StudioScreen(
     viewModel: StudioViewModel,
+    isVideoWorkspace: Boolean = false,
+    onNavigateHome: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -149,7 +152,9 @@ fun A2StudioScreen(
     var canvasRotationAngle by remember { mutableFloatStateOf(0f) }
     var resetViewportSignal by remember { mutableIntStateOf(0) }
     var isGalleryOpen by remember { mutableStateOf(false) }
-    var isTimelineExpanded by remember { mutableStateOf(false) }
+    val effectiveVideoMode = isVideoWorkspace || project.projectType == com.example.frameforge.model.ProjectType.VIDEO
+    var isTimelineExpanded by remember(project.id, effectiveVideoMode) { mutableStateOf(effectiveVideoMode) }
+    var isStickerPickerOpen by remember { mutableStateOf(false) }
     val isRecordingVoiceover = false
 
     // Export State
@@ -260,15 +265,23 @@ fun A2StudioScreen(
                 .padding(top = if (isZenMode) 0.dp else 56.dp, bottom = if (isZenMode) 0.dp else 64.dp),
             contentAlignment = Alignment.Center
         ) {
+            val canvasAspect = (project.canvasWidth.toFloat() / project.canvasHeight.toFloat().coerceAtLeast(1f))
+                .coerceIn(0.35f, 3.2f)
             Box(
                 modifier = Modifier
                     .fillMaxSize(0.96f)
-                    .aspectRatio(16f / 9f)
+                    .aspectRatio(canvasAspect)
                     .clip(RoundedCornerShape(16.dp))
-                    .background(if (isSceneBgVisible) SolidColor(selectedPaperPreset.color) else SolidColor(A2Theme.Ink900))
+                    .background(
+                        if (isSceneBgVisible) {
+                            SolidColor(Color(project.backgroundColorArgb.toInt()))
+                        } else {
+                            SolidColor(A2Theme.Ink900)
+                        }
+                    )
                     .border(1.dp, A2Theme.GlassBorder, RoundedCornerShape(16.dp))
             ) {
-                // 144Hz Zero-Latency Drawing Canvas
+                // 144Hz Zero-Latency Drawing Canvas (Read-only Monitor in Video Workspace)
                 StudioCanvas(
                     project = project,
                     currentFrame = currentFrame,
@@ -278,6 +291,7 @@ fun A2StudioScreen(
                     selectedBoneId = selectedBoneId,
                     isIkMode = isIkMode,
                     isCanvasLocked = isCanvasLocked,
+                    readOnlyPreview = effectiveVideoMode,
                     paperPreset = selectedPaperPreset,
                     isGridEnabled = isPrecisionGridEnabled,
                     gridType = precisionGridType,
@@ -357,6 +371,8 @@ fun A2StudioScreen(
                 onOpenLogs = { isLogsModalOpen = true },
                 onSaveProject = { viewModel.saveCurrentProject() },
                 onOpenProjectsGallery = { isGalleryOpen = true },
+                onNavigateHome = onNavigateHome,
+                isVideoWorkspace = effectiveVideoMode,
                 onToggleZenMode = { isZenMode = true },
                 onExportMp4 = {
                     isExportingMp4 = true
@@ -394,8 +410,8 @@ fun A2StudioScreen(
             }
         }
 
-        // 3. LEFT DOCK: COLLAPSIBLE RADIAL TOOL WHEEL & PRECISION STACK (Cleanly positioned below top bar)
-        if (!isZenMode && currentMode == A2StudioMode.DRAW) {
+        // 3. LEFT DOCK: COLLAPSIBLE RADIAL TOOL WHEEL & PRECISION STACK (Drawing workspace only)
+        if (!isZenMode && currentMode == A2StudioMode.DRAW && !effectiveVideoMode) {
             Column(
                 modifier = Modifier
                     .align(Alignment.TopStart)
@@ -511,6 +527,8 @@ fun A2StudioScreen(
                 onTogglePipUnderlay = { viewModel.toggleVideoUnderlayMode() },
                 isPipVisible = project.videoTrack.pipTransform.isVisible,
                 isUnderlayMode = project.videoTrack.pipTransform.isUnderlayMode,
+                isVideoWorkspace = effectiveVideoMode,
+                onOpenStickerImport = if (effectiveVideoMode) { { isStickerPickerOpen = true } } else null,
                 onToggleRecordVoiceover = {
                     viewModel.showStatus("Voiceover recording arrives in Audio Engine pass")
                 },
@@ -518,53 +536,55 @@ fun A2StudioScreen(
                 modifier = Modifier.align(Alignment.BottomCenter)
             )
 
-            // 4b. CONCEPTS PALM REJECTION & LAYER SCOPE BAR (Bottom Center above Scrubber)
-            A2PalmRejectBar(
-                isCanvasLocked = isCanvasLocked,
-                onToggleCanvasLock = { isCanvasLocked = !isCanvasLocked },
-                layerScope = layerScope,
-                onToggleLayerScope = {
-                    layerScope = if (layerScope == LayerScope.ACTIVE) LayerScope.ALL else LayerScope.ACTIVE
-                },
-                fingerTouchMode = fingerTouchMode,
-                onToggleFingerMode = {
-                    val nextMode = when (fingerTouchMode) {
-                        FingerTouchMode.DRAW -> FingerTouchMode.PAN
-                        FingerTouchMode.PAN -> FingerTouchMode.IGNORE
-                        FingerTouchMode.IGNORE -> FingerTouchMode.DRAW
-                    }
-                    fingerTouchMode = nextMode
-                    AppLogger.ui("FINGER_MODE_TOGGLED", nextMode.name)
-                },
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .navigationBarsPadding()
-                    .offset(y = if (isTimelineExpanded) (-264).dp else (-58).dp)
-            )
-
-            // 4c. CONCEPTS MINI RADAR NAVIGATOR (Bottom Left above Scrubber; hidden when NLE is expanded)
-            AnimatedVisibility(
-                visible = !isTimelineExpanded,
-                enter = fadeIn(),
-                exit = fadeOut(),
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .navigationBarsPadding()
-                    .offset(x = 14.dp, y = (-62).dp)
-            ) {
-                A2MiniNavigator(
-                    onResetZoom = {
-                        resetViewportSignal++
-                        canvasRotationAngle = 0f
-                        viewModel.showStatus("Canvas Fit Reset (100%)")
+            // 4b. CONCEPTS PALM REJECTION & LAYER SCOPE BAR (Drawing workspace only)
+            if (!effectiveVideoMode) {
+                A2PalmRejectBar(
+                    isCanvasLocked = isCanvasLocked,
+                    onToggleCanvasLock = { isCanvasLocked = !isCanvasLocked },
+                    layerScope = layerScope,
+                    onToggleLayerScope = {
+                        layerScope = if (layerScope == LayerScope.ACTIVE) LayerScope.ALL else LayerScope.ACTIVE
                     },
-                    onShare = {
-                        isExportModalOpen = true
+                    fingerTouchMode = fingerTouchMode,
+                    onToggleFingerMode = {
+                        val nextMode = when (fingerTouchMode) {
+                            FingerTouchMode.DRAW -> FingerTouchMode.PAN
+                            FingerTouchMode.PAN -> FingerTouchMode.IGNORE
+                            FingerTouchMode.IGNORE -> FingerTouchMode.DRAW
+                        }
+                        fingerTouchMode = nextMode
+                        AppLogger.ui("FINGER_MODE_TOGGLED", nextMode.name)
                     },
-                    onToggleTools = {
-                        isBrushesMarketOpen = !isBrushesMarketOpen
-                    }
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .offset(y = if (isTimelineExpanded) (-264).dp else (-58).dp)
                 )
+
+                // 4c. CONCEPTS MINI RADAR NAVIGATOR (Bottom Left above Scrubber; hidden when NLE is expanded)
+                AnimatedVisibility(
+                    visible = !isTimelineExpanded,
+                    enter = fadeIn(),
+                    exit = fadeOut(),
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .navigationBarsPadding()
+                        .offset(x = 14.dp, y = (-62).dp)
+                ) {
+                    A2MiniNavigator(
+                        onResetZoom = {
+                            resetViewportSignal++
+                            canvasRotationAngle = 0f
+                            viewModel.showStatus("Canvas Fit Reset (100%)")
+                        },
+                        onShare = {
+                            isExportModalOpen = true
+                        },
+                        onToggleTools = {
+                            isBrushesMarketOpen = !isBrushesMarketOpen
+                        }
+                    )
+                }
             }
         }
 
@@ -1005,6 +1025,95 @@ fun A2StudioScreen(
                 onSaveCurrentProject = { viewModel.saveCurrentProject() },
                 onClose = { isGalleryOpen = false }
             )
+        }
+
+        // 16. DRAWING STICKER PICKER MODAL (Video Workspace: overlay PNG cel frame from saved DRAW projects)
+        if (isStickerPickerOpen) {
+            val scope = androidx.compose.runtime.rememberCoroutineScope()
+            var drawProjects by remember { mutableStateOf<List<com.example.frameforge.export.SavedProjectSummary>>(emptyList()) }
+            androidx.compose.runtime.LaunchedEffect(Unit) {
+                drawProjects = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    viewModel.listProjectSummaries()
+                        .filter { it.projectType == com.example.frameforge.model.ProjectType.DRAW }
+                }
+            }
+            androidx.compose.ui.window.Dialog(onDismissRequest = { isStickerPickerOpen = false }) {
+                androidx.compose.material3.Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = Color(0xFF141824)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "Import Drawing Sticker (PNG)",
+                            color = Color.White,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Pick a saved Drawing project to overlay Frame 1 as a transparent RGBA PNG sticker. Multi-frame animated stickers arrive in Phase 4A.",
+                            color = A2Theme.TextMuted,
+                            fontSize = 11.sp
+                        )
+                        if (drawProjects.isEmpty()) {
+                            Text(
+                                text = "No saved Drawing projects yet. Create & save one from Home first.",
+                                color = A2Theme.Amber,
+                                fontSize = 11.sp
+                            )
+                        } else {
+                            drawProjects.take(8).forEach { summary ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(Color.White.copy(alpha = 0.06f))
+                                        .clickable {
+                                            isStickerPickerOpen = false
+                                            scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                                                val loaded = com.example.frameforge.export.ProjectStorage(context).loadProject(summary.id)
+                                                val bmp = loaded?.let { drawProj ->
+                                                    com.example.frameforge.engine.DrawingEngine.compositeFrame(
+                                                        width = drawProj.canvasWidth,
+                                                        height = drawProj.canvasHeight,
+                                                        frameIndex = 0,
+                                                        layers = drawProj.layers,
+                                                        cels = drawProj.cels,
+                                                        backgroundColor = null,
+                                                        totalFrames = drawProj.totalFrames,
+                                                        fps = drawProj.fps
+                                                    )
+                                                }
+                                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                                                    if (bmp != null) {
+                                                        stagedPhotoBitmap = bmp
+                                                        photoOpacity = 1.0f
+                                                        viewModel.showStatus("Loaded PNG Sticker: ${summary.name}")
+                                                    } else {
+                                                        viewModel.showStatus("Could not render drawing sticker")
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        .padding(10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(summary.name, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                    Text("${summary.strokeCount} strokes", color = A2Theme.Accent, fontSize = 10.sp)
+                                }
+                            }
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            androidx.compose.material3.TextButton(onClick = { isStickerPickerOpen = false }) {
+                                Text("Close", color = A2Theme.TextSecondary)
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

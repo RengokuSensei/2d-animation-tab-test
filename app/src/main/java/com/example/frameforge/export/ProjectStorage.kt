@@ -10,10 +10,12 @@ import com.example.frameforge.model.BlendModeType
 import com.example.frameforge.model.Bone
 import com.example.frameforge.model.BoneKeyframe
 import com.example.frameforge.model.BonePose
+import com.example.frameforge.model.CanvasBackgroundPreset
 import com.example.frameforge.model.DrawingCel
 import com.example.frameforge.model.DrawingStroke
 import com.example.frameforge.model.EasingCurve
 import com.example.frameforge.model.ObjectTransformTrack
+import com.example.frameforge.model.ProjectType
 import com.example.frameforge.model.SkeletonRig
 import com.example.frameforge.model.StrokePoint
 import com.example.frameforge.model.ToolType
@@ -28,22 +30,86 @@ import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 
+data class SavedProjectSummary(
+    val id: String,
+    val name: String,
+    val projectType: ProjectType,
+    val canvasWidth: Int,
+    val canvasHeight: Int,
+    val aspectRatioLabel: String,
+    val fps: Int,
+    val totalFrames: Int,
+    val backgroundPreset: CanvasBackgroundPreset,
+    val backgroundColorArgb: Long,
+    val updatedAt: Long,
+    val clipCount: Int,
+    val strokeCount: Int
+)
+
 class ProjectStorage(private val context: Context) {
 
     private val projectsDir = File(context.filesDir, "frameforge_projects").apply { mkdirs() }
     private val exportDir = File(context.cacheDir, "frameforge_exports").apply { mkdirs() }
 
     fun listSavedProjects(): List<Pair<String, String>> {
+        return listProjectSummaries().map { it.id to it.name }
+    }
+
+    fun listProjectSummaries(): List<SavedProjectSummary> {
         val files = projectsDir.listFiles { _, name -> name.endsWith(".ffproj") } ?: return emptyList()
         return files.sortedByDescending { it.lastModified() }.map { file ->
             val id = file.nameWithoutExtension
-            val name = try {
+            try {
                 val json = JSONObject(file.readText())
-                json.optString("name", "Untitled")
+                val typeStr = json.optString("projectType", ProjectType.DRAW.name)
+                val pType = try { ProjectType.valueOf(typeStr) } catch (_: Exception) { ProjectType.DRAW }
+                val bgStr = json.optString("backgroundPreset", CanvasBackgroundPreset.STUDIO_PAPER.name)
+                val bgPreset = try {
+                    CanvasBackgroundPreset.valueOf(bgStr)
+                } catch (_: Exception) {
+                    CanvasBackgroundPreset.STUDIO_PAPER
+                }
+                val vObj = json.optJSONObject("videoTrack")
+                val clipsCount = vObj?.optJSONArray("clips")?.length() ?: 0
+                val celsArr = json.optJSONArray("cels")
+                var strokes = 0
+                if (celsArr != null) {
+                    for (i in 0 until celsArr.length()) {
+                        strokes += celsArr.optJSONObject(i)?.optJSONArray("strokes")?.length() ?: 0
+                    }
+                }
+                SavedProjectSummary(
+                    id = id,
+                    name = json.optString("name", "Untitled"),
+                    projectType = pType,
+                    canvasWidth = json.optInt("width", 1920),
+                    canvasHeight = json.optInt("height", 1080),
+                    aspectRatioLabel = json.optString("aspectRatioLabel", "16:9"),
+                    fps = json.optInt("fps", 24),
+                    totalFrames = json.optInt("totalFrames", 24),
+                    backgroundPreset = bgPreset,
+                    backgroundColorArgb = json.optLong("backgroundColorArgb", bgPreset.colorArgb),
+                    updatedAt = json.optLong("updatedAt", file.lastModified()),
+                    clipCount = clipsCount,
+                    strokeCount = strokes
+                )
             } catch (_: Exception) {
-                file.nameWithoutExtension
+                SavedProjectSummary(
+                    id = id,
+                    name = file.nameWithoutExtension,
+                    projectType = ProjectType.DRAW,
+                    canvasWidth = 1920,
+                    canvasHeight = 1080,
+                    aspectRatioLabel = "16:9",
+                    fps = 24,
+                    totalFrames = 24,
+                    backgroundPreset = CanvasBackgroundPreset.STUDIO_PAPER,
+                    backgroundColorArgb = CanvasBackgroundPreset.STUDIO_PAPER.colorArgb,
+                    updatedAt = file.lastModified(),
+                    clipCount = 0,
+                    strokeCount = 0
+                )
             }
-            Pair(id, name)
         }
     }
 
@@ -319,13 +385,17 @@ class ProjectStorage(private val context: Context) {
 
     internal fun serializeProject(p: AnimationProject): JSONObject {
         val root = JSONObject()
-        root.put("schemaVersion", 2)
+        root.put("schemaVersion", p.schemaVersion.coerceAtLeast(2))
+        root.put("projectType", p.projectType.name)
         root.put("id", p.id)
         root.put("name", p.name)
+        root.put("aspectRatioLabel", p.aspectRatioLabel)
         root.put("width", p.canvasWidth)
         root.put("height", p.canvasHeight)
         root.put("fps", p.fps)
         root.put("totalFrames", p.totalFrames)
+        root.put("backgroundPreset", p.backgroundPreset.name)
+        root.put("backgroundColorArgb", p.backgroundColorArgb)
         root.put("createdAt", p.createdAt)
         root.put("updatedAt", System.currentTimeMillis())
 
@@ -518,12 +588,23 @@ class ProjectStorage(private val context: Context) {
     }
 
     internal fun deserializeProject(json: JSONObject): AnimationProject {
+        val schemaVersion = json.optInt("schemaVersion", 1)
+        val typeName = json.optString("projectType", ProjectType.DRAW.name)
+        val projectType = try { ProjectType.valueOf(typeName) } catch (_: Exception) { ProjectType.DRAW }
         val id = json.getString("id")
         val name = json.optString("name", "Untitled")
+        val aspectRatioLabel = json.optString("aspectRatioLabel", "16:9")
         val width = json.optInt("width", 1920)
         val height = json.optInt("height", 1080)
         val fps = json.optInt("fps", 24)
         val totalFrames = json.optInt("totalFrames", 24)
+        val bgName = json.optString("backgroundPreset", CanvasBackgroundPreset.STUDIO_PAPER.name)
+        val bgPreset = try {
+            CanvasBackgroundPreset.valueOf(bgName)
+        } catch (_: Exception) {
+            CanvasBackgroundPreset.STUDIO_PAPER
+        }
+        val bgColorArgb = json.optLong("backgroundColorArgb", bgPreset.colorArgb)
         val createdAt = json.optLong("createdAt", System.currentTimeMillis())
 
         val layers = mutableListOf<AnimationLayer>()
@@ -798,11 +879,16 @@ class ProjectStorage(private val context: Context) {
 
         return AnimationProject(
             id = id,
+            schemaVersion = schemaVersion,
+            projectType = projectType,
             name = name,
+            aspectRatioLabel = aspectRatioLabel,
             canvasWidth = width,
             canvasHeight = height,
             fps = fps,
             totalFrames = totalFrames,
+            backgroundPreset = bgPreset,
+            backgroundColorArgb = bgColorArgb,
             layers = if (layers.isNotEmpty()) layers else AnimationProject().layers,
             cels = cels,
             boneRig = rig,

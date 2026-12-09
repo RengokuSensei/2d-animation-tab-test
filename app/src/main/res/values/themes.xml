@@ -4,4 +4,11 @@
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
     </style>
+
+    <style name="Theme.FrameForge.Splash" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">#0B0E18</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/avd_frameforge_splash</item>
+        <item name="windowSplashScreenAnimationDuration">450</item>
+        <item name="postSplashScreenTheme">@style/Theme.MyApplication</item>
+    </style>
 </resources>

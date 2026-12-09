@@ -4,7 +4,9 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -92,6 +94,8 @@ fun A2TimelineDock(
     onTogglePipUnderlay: () -> Unit = {},
     isPipVisible: Boolean = true,
     isUnderlayMode: Boolean = false,
+    isVideoWorkspace: Boolean = false,
+    onOpenStickerImport: (() -> Unit)? = null,
     onToggleRecordVoiceover: () -> Unit,
     isRecordingVoiceover: Boolean,
     modifier: Modifier = Modifier
@@ -304,6 +308,9 @@ fun A2TimelineDock(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -355,6 +362,24 @@ fun A2TimelineDock(
                                         modifier = Modifier.size(12.dp)
                                     )
                                     Text(text = "Import MP4", color = A2Theme.Mint, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+
+                            if (onOpenStickerImport != null) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(A2Theme.Purple.copy(alpha = 0.18f))
+                                        .border(1.dp, A2Theme.Purple.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+                                        .clickable { onOpenStickerImport() }
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                ) {
+                                    Text(
+                                        text = "+ Drawing Sticker",
+                                        color = Color(0xFFC4B5FD),
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
                                 }
                             }
 

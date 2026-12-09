@@ -948,5 +948,54 @@ class FrameForgeUnitTest {
         val frame47 = com.example.frameforge.export.Mp4Encoder.normalizePresentationTimeUs(47L, fps24DurationUs)
         assertEquals(47L * fps24DurationUs, frame47)
     }
+
+    @Test
+    fun testLegacyFfprojWithoutProjectTypeDefaultsToDraw() {
+        val ctx = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val storage = com.example.frameforge.export.ProjectStorage(ctx)
+        val legacyJson = org.json.JSONObject().apply {
+            put("id", "legacy-v1-id")
+            put("name", "Old Sequence")
+            put("width", 1280)
+            put("height", 720)
+            put("fps", 12)
+            put("totalFrames", 24)
+        }
+        val restored = storage.deserializeProject(legacyJson)
+        assertEquals(com.example.frameforge.model.ProjectType.DRAW, restored.projectType)
+        assertEquals(1, restored.schemaVersion)
+        assertEquals("Old Sequence", restored.name)
+        assertEquals(1280, restored.canvasWidth)
+        assertEquals(720, restored.canvasHeight)
+    }
+
+    @Test
+    fun testVideoProjectSerializationPreservesSpecsAndBackground() {
+        val ctx = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val storage = com.example.frameforge.export.ProjectStorage(ctx)
+        val videoProj = com.example.frameforge.model.AnimationProject(
+            id = "video-proj-1",
+            projectType = com.example.frameforge.model.ProjectType.VIDEO,
+            name = "Reels Cut",
+            aspectRatioLabel = "9:16",
+            canvasWidth = 1080,
+            canvasHeight = 1920,
+            fps = 30,
+            totalFrames = 150,
+            backgroundPreset = com.example.frameforge.model.CanvasBackgroundPreset.TRANSPARENT,
+            backgroundColorArgb = 0x00000000L
+        )
+        val json = storage.serializeProject(videoProj)
+        val restored = storage.deserializeProject(json)
+
+        assertEquals(2, restored.schemaVersion)
+        assertEquals(com.example.frameforge.model.ProjectType.VIDEO, restored.projectType)
+        assertEquals("9:16", restored.aspectRatioLabel)
+        assertEquals(1080, restored.canvasWidth)
+        assertEquals(1920, restored.canvasHeight)
+        assertEquals(30, restored.fps)
+        assertEquals(150, restored.totalFrames)
+        assertEquals(com.example.frameforge.model.CanvasBackgroundPreset.TRANSPARENT, restored.backgroundPreset)
+    }
 }
 

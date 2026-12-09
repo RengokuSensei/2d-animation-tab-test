@@ -43,34 +43,37 @@ Tested `app-debug.apk` directly on device `4345952c` (`Brave Ark`, 12 GB RAM, `a
 
 ## 3. Lean Phased Execution Plan
 
-### Phase 1: Tablet Forensics (**Done**) & Local Toolchain Setup
-- Configured local JDK 17, Android SDK Platform `36`, Build-Tools `36.0.0`, NDK, `cargo-ndk`, and Gradle wrapper in `/mnt/adi/mega project/2d-animation-tab-test` for fast local `adb install` verification.
-- Updated repo to `AGPL-3.0-only` (`LICENSE` + `NOTICE` + `README.md`) so all 3 upstreams can be legally integrated.
+### Phase 1: Tablet Forensics (**Done**) & Local Toolchain Setup (**Done**)
+- Configured local JDK 21 (`/home/aditya/.jdk/jdk-21.0.13.1+2`), Android SDK Platform `36`, Build-Tools `36.0.0`, NDK `27.3.13750724`, `cargo-ndk`, and Gradle `9.3.1` in `/mnt/adi/mega project/2d-animation-tab-test` (`scripts/build_and_install_tablet.sh`) plus JDK 21 in `.github/workflows/build-apk.yml`.
+- Updated repo to `AGPL-3.0-only` (`LICENSE` + `NOTICE` + `README.md`) and `applicationId = "com.rengoku.frameforge"`.
 
-### Phase 2: Fix Feature-Sprawl Rot & Ship Working Baseline APK #1 (Inside Current `:app`)
-1. **Fix Canvas, Video Decode, Logging & Memory**:
-   - Eliminate UI-thread `MediaMetadataRetriever` decode in `StudioCanvas` + bound `RotoscopingEngine.frameCache` (`LruCache`).
-   - Cache committed strokes per active cel into pooled bitmaps (render active stroke only), fix integer scanline `floodFill`, and stream `exportGif`.
-   - Offload `AppLogger` disk flushes off the main thread + capture API 30+ `ApplicationExitInfo` crash/ANR reports.
-2. **Fix Layout, Navigation & Dead Stubs in `A2StudioScreen.kt` / `A2TopTrayBar.kt` / `A2TimelineDock.kt`**:
-   - Add `navigationBarsPadding()` / safe insets so bottom timeline never triggers Android Recents gestures.
-   - Move/anchor `A2RadialToolWheel` cleanly below the top bar so `Studio Sequence 01`, `PDF`, and `Ref` are never covered; make `A2TopTrayBar` horizontally scrollable with an explicit visible **Save/Gallery** and **Export** button.
-   - Keep a consistent **Back to Draw / Workspace** header across `Nodes`, `Grade`, `Velocity`, and `3D Stage`; fix horizontal clipping on `Nodes`/`Velocity`/`3D Stage`.
-   - Remove fake `cosmic_nebula_broll.mp4` / `sun_core_cross_section.mp4` procedural stubs cleanly when no real clips are imported; wire real `PdfEngine` rendering (removing hardcoded `"Orbital Kinematics"` text); wire zoom, canvas rotation, real `canUndo`/`canRedo`, and gate simulated `RenderFarmBridge` clearly until paired.
-3. **Fix Persistence & Valid MP4 Export**:
-   - Complete `ProjectStorage` serialization (`videoTrack`, `pdfTrack`, `audioTrack`, `boneRig`, `boneKeyframes`, transforms, grading, node graph) with atomic temp-file writes + Project Gallery drawer.
-   - Fix immediate `Mp4Encoder` PTS (`EGLExt.eglPresentationTimeANDROID` / clean timestamps so a 24-frame @ 12fps clip exports as **`2.0s`**, verified with `ffprobe` on-device) before replacing it with official `Media3 Transformer` in Phase 4.
+### Phase 2 (Baseline #1 `e5d4ca4`): Core Stabilization (**Done & Tablet-Verified**)
+- Offloaded video frame decode (`VideoFrameCache` `LruCache` + async `decodeRevision`), removed fake stubs, normalized `Mp4Encoder` PTS (`59h -> 2.00s` exact via `ffprobe`), added `StylusPalmFilter` (hover proximity + multi-pointer index selection), defaulted `isUnderlayMode = true`, cleared empty PDF cards, and verified Save -> Force-Stop -> Gallery Load on `4345952c`.
 
-### Phase 3: `AbsentMotion` (`Apache-2.0`) Core Ports
-- Port `GpuCheck` / `DeviceCapabilities` / `ThermalMonitor` / `StallWatch` / `Tier` startup hardware probe + Diagnostics sheet.
-- Port GitHub Effect-Pack Importer (`Community`, `AddedEffects`, `EffectDefinition` with HTTPS allowlist, SHA-256 check, visible pack license/credit, zero bundled packs) running on Android `RuntimeShader` (AGSL API 33+) / GLES.
-- Integrate Alight-style layered bar timeline, diamond keyframes, curve presets, `CycleLoop`, parenting, and `BoneDynamics` cleanly alongside 2D stylus ink & PDF underlays.
+### Checkpoint 1.5: Branding, Home Dashboard, Creation Wizard & Mode Fork (**Done & Tablet-Verified**)
+- Added adaptive FrameForge emblem + `androidx.core:core-splashscreen` `AnimatedVectorDrawable` (`420ms` non-blocking splash, `595ms`–`683ms` cold launch on `4345952c`).
+- Built `ui/home/` (`HomeNavHost`, `HomeDashboardScreen`, `NewProjectWizardDialog`) as the launch entry screen supporting Mode (`DRAW` vs `VIDEO`), Ratio (`16:9`/`9:16`/`1:1`/`4:3`/`Custom`), FPS (`12/24/30/60`), Frames/Length, and Background (`Studio Paper`/`White`/`Black`/`Transparent`/`Custom`), backed by `schemaVersion = 2` unified `.ffproj` (`legacy -> DRAW` tested).
+- Forked `VIDEO` workspace (ink wheel / stylus drawing hidden, NLE expanded by default, initial single-frame RGBA PNG Drawing Sticker import).
 
-### Phase 4: Official Maven `Media3` (`Apache-2.0`) + `klipp` / `videomator` Audio & Reliability
-- Migrate preview & export to **official Maven `androidx.media3`** (`ExoPlayer` single master clock + `Perf`-style heap-capped `LoadControl` + `Transformer` GPU export + `DecodeCalibration` matrix).
-- Port `videomator` `MicRecorder` (`RECORD_AUDIO` permission + WAV capture + live RMS) and 50× pinch-zoom `WaveformPeaks` trimmer + SOLA processor feeding into our single Media3 timeline.
-- Guard `rust-core` JNI with `klipp`-style `std::panic::catch_unwind` + `tainted` latch, and expose real Rust acceleration where helpful (e.g. fast stroke/compositor/grading kernels) with unit tests.
+### Phase 3A (Next): Hardware Scanner, Crash Forensics & Multi-Thread Foundation
+- Build standalone `preflight/` package (zero bloat in `StudioViewModel.kt` or `A2Overlays.kt`) porting `AbsentMotion` probes (`GpuCheck`, `VulkanProbe`, `MediaCodecList` encoder caps), `ThermalMonitor`, `StallWatch`, and `ApplicationExitInfo` crash tombstones.
+- Run probes asynchronously off main thread with hard timeout, cache by `(Build.FINGERPRINT, versionCode)`, and add manual **Re-scan** button in a Hardware Diagnostics sheet.
+- Upgrade `rust-core` with `klipp`-style `std::panic::catch_unwind` + `tainted` latch with a **real JNI smoke test** (including simulated panic recovery on `4345952c`) and configure bounded `EngineThreads` worker pools.
 
-### Phase 5: Pro Touch NLE, Color Tools & Clean Package Extraction
-- Add `klipp`-style touch NLE ergonomics (swipe-down knife cut with cancel, magnifier trim loupe, variable-speed scrub, 2/3-finger undo/redo, magnetic timeline option) and `OpenDRT`/LUT color science.
-- Only *after* the single `:app` baseline and engines are stable, split clean internal packages (`core/preflight`, `engine/media`, `engine/audio`, `engine/effects`, `engine/ink`, `ui/editor`) for effortless future upstream patch tracking via `./scripts/check_upstream_updates.sh`.
+### Phase 3B: Official Maven `Media3` Engine, 2D Cel Compositing & Advanced Export
+- Explicitly design and implement how transparent 2D cel strokes composite over `Media3` video tracks during playback and export (`OverlayEffect` / `BitmapOverlay` synced to frame PTS or frame-indexed `GlEffect` overlay texture).
+- Replace `VideoFrameCache`/`RotoscopingEngine`/`Mp4Encoder` once behind a clean `MediaEngine` boundary using official Maven `androidx.media3` (`ExoPlayer` single master A/V clock + `Perf` heap caps + `DecodeCalibration` + `Transformer` GPU export).
+- Build **Advanced Export Studio**: `H.264 AVC` / `H.265 HEVC` (hardware-gated), `720p`–`4K`, `12/24/30/60 fps`, Quality/Mbps controls, custom `In..Out` range, `A1+A2` audio muxing, PNG sequence w/ Alpha, Animated GIF, SVG, and Foreground Service progress/cancel.
+
+### Phase 4A: Full Dedicated `VIDEO` Workspace, `klipp` Touch NLE & Drawing Stickers
+- Upgrade `VIDEO` workspace with `klipp` touch ergonomics (swipe-down knife cut w/ cancel, 50× zoom loupe, smooth shuttle scrub, 2/3-finger undo/redo, toggleable magnetic timeline, per-clip `Underlay ↔ Overlay` Z-order strip, `OpenDRT`-inspired LUT color grade).
+- Full **Drawing Sticker Import**: (1) Single frame -> 32-bit RGBA PNG sticker clip on Track S1, then (2) Animated sequence -> **transparent PNG-sequence or Animated WebP sticker bundle** (`.ffsticker` with FPS metadata — avoiding opaque YUV420 MP4 alpha hacks) with zero live project-to-project coupling.
+
+### Phase 4B: `AbsentMotion` Effect Packs, AGSL Shaders & Motion Keyframes
+- Port GitHub Effect-Pack Importer (HTTPS + SHA-256 + visible pack license, zero bundled unlicensed packs) running on Android `RuntimeShader` (AGSL API 33+) + Media3 `GlEffect`, alongside multi-layer diamond keyframes, cubic-bezier curves, `CycleLoop`, layer parenting, and `BoneDynamics`.
+
+### Phase 5: `videomator` Voice Studio & Package Refactoring
+- Port `MicRecorder` (`RECORD_AUDIO` WAV + live RMS), `WaveformPeaks` + 50× pinch-zoom trimmer, gain/fades/auto-ducking, and SOLA pitch-preserving voice stretch into `Media3`'s `AudioProcessor` on the single master clock; finalize clean multi-package boundaries synced via `./scripts/check_upstream_updates.sh`.
+
+### Phase 6 (Optional): On-Demand Native AI Suite
+- Load modular native/ONNX weights strictly on demand (`whisper.cpp` auto-captions, `rnnoise`/`deepfilter` voice denoise, `yunet` face tracking, `absent_bg` cutout, `rife_warp` optical flow) without bloating initial APK size or launch latency.
