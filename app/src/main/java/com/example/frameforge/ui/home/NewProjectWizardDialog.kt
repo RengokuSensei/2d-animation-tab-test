@@ -14,12 +14,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MovieCreation
@@ -45,6 +47,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -54,7 +57,9 @@ import com.example.frameforge.model.CanvasBackgroundPreset
 import com.example.frameforge.model.ProjectType
 import com.example.frameforge.preflight.HardwareDiagnosticsBridge
 import com.example.frameforge.preflight.HardwareProfile
-import com.example.frameforge.ui.a2.A2Theme
+import com.example.frameforge.ui.theme.CheckerboardSwatchCanvas
+import com.example.frameforge.ui.theme.StudioHairlineHorizontal
+import com.example.frameforge.ui.theme.StudioTheme
 
 data class NewProjectConfig(
     val name: String,
@@ -70,6 +75,7 @@ data class NewProjectConfig(
 
 @Composable
 fun NewProjectWizardDialog(
+    initialMode: ProjectType = ProjectType.DRAW,
     hardwareProfile: HardwareProfile? = null,
     onDismiss: () -> Unit,
     onCreate: (NewProjectConfig) -> Unit
@@ -77,31 +83,40 @@ fun NewProjectWizardDialog(
     val safeDefaults = remember(hardwareProfile) {
         HardwareDiagnosticsBridge.applyHardwareSafeDefaults(hardwareProfile)
     }
-    var selectedMode by remember { mutableStateOf(ProjectType.DRAW) }
+    var selectedMode by remember(initialMode) { mutableStateOf(initialMode) }
     var projectName by remember { mutableStateOf("") }
     var selectedRatio by remember { mutableStateOf(AspectRatioPreset.RATIO_16_9) }
     var customWidthText by remember(safeDefaults) { mutableStateOf(safeDefaults.first.toString()) }
     var customHeightText by remember(safeDefaults) {
         mutableStateOf(if (safeDefaults.first == 1280) "720" else "1080")
     }
-    var selectedFps by remember(safeDefaults) { mutableIntStateOf(safeDefaults.second) }
-    var selectedFramesText by remember { mutableStateOf("24") }
-    var selectedBgPreset by remember { mutableStateOf(CanvasBackgroundPreset.STUDIO_PAPER) }
+    var selectedFps by remember(initialMode, safeDefaults) {
+        mutableIntStateOf(
+            if (initialMode == ProjectType.VIDEO) safeDefaults.second.coerceAtLeast(30).coerceAtMost(60)
+            else safeDefaults.second
+        )
+    }
+    var selectedFramesText by remember(initialMode) {
+        mutableStateOf(if (initialMode == ProjectType.VIDEO) "150" else "24")
+    }
+    var selectedBgPreset by remember(initialMode) {
+        mutableStateOf(
+            if (initialMode == ProjectType.VIDEO) CanvasBackgroundPreset.PURE_BLACK
+            else CanvasBackgroundPreset.STUDIO_PAPER
+        )
+    }
     var customBgArgb by remember { mutableLongStateOf(0xFF1E293BL) }
 
-    val customSwatches = listOf(
-        0xFF1E293BL,
-        0xFF064E3BL,
-        0xFF311042L,
-        0xFF451A03L,
-        0xFFFDF6E3L
-    )
+    val customSwatches = listOf(0xFF1E293BL, 0xFF064E3BL, 0xFF311042L, 0xFF451A03L, 0xFFFDF6E3L)
 
     val resolvedWidth = customWidthText.toIntOrNull()?.coerceIn(320, 3840) ?: selectedRatio.defaultWidth
     val resolvedHeight = customHeightText.toIntOrNull()?.coerceIn(240, 3840) ?: selectedRatio.defaultHeight
     val resolvedFrames = selectedFramesText.toIntOrNull()?.coerceIn(1, 7200) ?: 24
+    val durationLabel = StudioTheme.formatDurationMmSs(resolvedFrames, selectedFps)
     val durationSec = resolvedFrames.toFloat() / selectedFps.coerceAtLeast(1).toFloat()
     val riskWarning = hardwareProfile?.wizardRiskWarning(resolvedWidth, resolvedHeight, selectedFps)
+
+    val activeAccent = if (selectedMode == ProjectType.VIDEO) StudioTheme.VideoIndigo else StudioTheme.CoralAccent
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -109,10 +124,11 @@ fun NewProjectWizardDialog(
     ) {
         Surface(
             modifier = Modifier
-                .fillMaxWidth(0.76f)
-                .clip(RoundedCornerShape(24.dp))
-                .border(1.dp, A2Theme.GlassBorder, RoundedCornerShape(24.dp)),
-            color = Color(0xFF131722),
+                .widthIn(max = 660.dp)
+                .fillMaxWidth(0.9f)
+                .clip(RoundedCornerShape(20.dp))
+                .border(1.dp, StudioTheme.HairlineBright, RoundedCornerShape(20.dp)),
+            color = StudioTheme.PanelSurface,
             tonalElevation = 18.dp
         ) {
             Column(
@@ -126,16 +142,16 @@ fun NewProjectWizardDialog(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            text = "New Project",
-                            color = Color.White,
+                            text = "New Project Setup",
+                            color = StudioTheme.TextPrimary,
                             fontSize = 18.sp,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "Choose Drawing Studio or Video Editor workspace and canvas specs",
-                            color = A2Theme.TextMuted,
+                            text = "Configure studio workspace, aspect ratio, frame rate & background",
+                            color = StudioTheme.TextSecondary,
                             fontSize = 11.sp
                         )
                     }
@@ -143,22 +159,24 @@ fun NewProjectWizardDialog(
                         Icon(
                             imageVector = Icons.Default.Close,
                             contentDescription = "Close Wizard",
-                            tint = A2Theme.TextSecondary
+                            tint = StudioTheme.TextSecondary
                         )
                     }
                 }
 
-                // 1. Mode Fork Selector
-                Text("1. Studio Workspace Mode", color = A2Theme.TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                StudioHairlineHorizontal()
+
+                // 1. Mode Selector
+                Text("Workspace Mode", color = StudioTheme.TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     ModeForkCard(
-                        title = "Drawing & 2D Cel",
-                        subtitle = "Stylus ink, layers, onion skin, video underlay",
+                        title = "2D Paint & Cel Animation",
+                        subtitle = "Stylus layers, close-gap fill, onion skin & video underlay",
                         icon = Icons.Default.Brush,
-                        accent = A2Theme.Accent,
+                        accent = StudioTheme.CoralAccent,
                         selected = selectedMode == ProjectType.DRAW,
                         modifier = Modifier.weight(1f),
                         onClick = {
@@ -173,10 +191,10 @@ fun NewProjectWizardDialog(
                         }
                     )
                     ModeForkCard(
-                        title = "Video Editor",
-                        subtitle = "Dedicated NLE tracks, trim/split, stickers & export",
+                        title = "Multi-Track Video Editor",
+                        subtitle = "Stacked V/A tracks, audio mix, stickers, FX & Media3 export",
                         icon = Icons.Default.MovieCreation,
-                        accent = A2Theme.Mint,
+                        accent = StudioTheme.VideoIndigo,
                         selected = selectedMode == ProjectType.VIDEO,
                         modifier = Modifier.weight(1f),
                         onClick = {
@@ -197,24 +215,53 @@ fun NewProjectWizardDialog(
                     value = projectName,
                     onValueChange = { projectName = it },
                     singleLine = true,
-                    label = { Text("Project Name", color = A2Theme.TextSecondary, fontSize = 11.sp) },
+                    label = { Text("Project Title", color = StudioTheme.TextSecondary, fontSize = 11.sp) },
                     placeholder = {
                         Text(
                             if (selectedMode == ProjectType.VIDEO) "Video Edit 01" else "Animation Sequence 01",
-                            color = A2Theme.TextMuted
+                            color = StudioTheme.TextMuted
                         )
                     },
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = Color.White,
-                        unfocusedTextColor = Color.White,
-                        focusedBorderColor = A2Theme.Accent,
-                        unfocusedBorderColor = A2Theme.GlassBorder
+                        focusedTextColor = StudioTheme.TextPrimary,
+                        unfocusedTextColor = StudioTheme.TextPrimary,
+                        focusedBorderColor = activeAccent,
+                        unfocusedBorderColor = StudioTheme.HairlineBright
                     ),
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                // 3. Aspect Ratio & Dimensions
-                Text("2. Ratio & Resolution ($resolvedWidth × $resolvedHeight)", color = A2Theme.TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                // 3. Aspect Ratio Cards + Quick Tier
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Aspect Ratio ($resolvedWidth × $resolvedHeight)",
+                        color = StudioTheme.TextSecondary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        WizardChip("720p", resolvedWidth == 1280 && resolvedHeight == 720, activeAccent) {
+                            selectedRatio = AspectRatioPreset.RATIO_16_9
+                            customWidthText = "1280"
+                            customHeightText = "720"
+                        }
+                        WizardChip("1080p", resolvedWidth == 1920 && resolvedHeight == 1080, activeAccent) {
+                            selectedRatio = AspectRatioPreset.RATIO_16_9
+                            customWidthText = "1920"
+                            customHeightText = "1080"
+                        }
+                        WizardChip("4K", resolvedWidth == 3840 && resolvedHeight == 2160, StudioTheme.WarnAmber) {
+                            selectedRatio = AspectRatioPreset.RATIO_16_9
+                            customWidthText = "3840"
+                            customHeightText = "2160"
+                        }
+                    }
+                }
+
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -222,11 +269,10 @@ fun NewProjectWizardDialog(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     AspectRatioPreset.entries.forEach { preset ->
-                        val isSel = selectedRatio == preset
-                        WizardChip(
-                            label = preset.label,
-                            selected = isSel,
-                            accent = A2Theme.Accent
+                        AspectWireframeCard(
+                            preset = preset,
+                            selected = selectedRatio == preset,
+                            accent = activeAccent
                         ) {
                             selectedRatio = preset
                             if (preset != AspectRatioPreset.CUSTOM) {
@@ -234,16 +280,6 @@ fun NewProjectWizardDialog(
                                 customHeightText = preset.defaultHeight.toString()
                             }
                         }
-                    }
-                    WizardChip(label = "720p", selected = resolvedWidth == 1280 && resolvedHeight == 720, accent = A2Theme.Teal) {
-                        selectedRatio = AspectRatioPreset.RATIO_16_9
-                        customWidthText = "1280"
-                        customHeightText = "720"
-                    }
-                    WizardChip(label = "4K", selected = resolvedWidth == 3840 && resolvedHeight == 2160, accent = A2Theme.Amber) {
-                        selectedRatio = AspectRatioPreset.RATIO_16_9
-                        customWidthText = "3840"
-                        customHeightText = "2160"
                     }
                 }
 
@@ -256,10 +292,10 @@ fun NewProjectWizardDialog(
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             colors = OutlinedTextFieldDefaults.colors(
-                                focusedTextColor = Color.White,
-                                unfocusedTextColor = Color.White,
-                                focusedBorderColor = A2Theme.Accent,
-                                unfocusedBorderColor = A2Theme.GlassBorder
+                                focusedTextColor = StudioTheme.TextPrimary,
+                                unfocusedTextColor = StudioTheme.TextPrimary,
+                                focusedBorderColor = activeAccent,
+                                unfocusedBorderColor = StudioTheme.HairlineBright
                             ),
                             modifier = Modifier.weight(1f)
                         )
@@ -270,29 +306,29 @@ fun NewProjectWizardDialog(
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             colors = OutlinedTextFieldDefaults.colors(
-                                focusedTextColor = Color.White,
-                                unfocusedTextColor = Color.White,
-                                focusedBorderColor = A2Theme.Accent,
-                                unfocusedBorderColor = A2Theme.GlassBorder
+                                focusedTextColor = StudioTheme.TextPrimary,
+                                unfocusedTextColor = StudioTheme.TextPrimary,
+                                focusedBorderColor = activeAccent,
+                                unfocusedBorderColor = StudioTheme.HairlineBright
                             ),
                             modifier = Modifier.weight(1f)
                         )
                     }
                 }
 
-                // 4. Frame Rate & Timeline Length
+                // 4. Frame Rate & Duration
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("3. Frame Rate", color = A2Theme.TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Frame Rate", color = StudioTheme.TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             listOf(12, 24, 30, 60).forEach { fps ->
                                 WizardChip(
-                                    label = "${fps}fps",
+                                    label = "${fps} fps",
                                     selected = selectedFps == fps,
-                                    accent = A2Theme.Mint
+                                    accent = activeAccent
                                 ) {
                                     selectedFps = fps
                                 }
@@ -302,8 +338,8 @@ fun NewProjectWizardDialog(
 
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
-                            text = "4. Frames ($resolvedFrames frames · ${"%.1f".format(durationSec)}s)",
-                            color = A2Theme.TextSecondary,
+                            text = "Timeline Length ($durationLabel · ${"%.1f".format(durationSec)}s)",
+                            color = StudioTheme.TextSecondary,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -311,11 +347,11 @@ fun NewProjectWizardDialog(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            listOf(24, 48, 96, 180).forEach { fCount ->
+                            listOf(24, 48, 96, 150).forEach { fCount ->
                                 WizardChip(
                                     label = "${fCount}f",
                                     selected = selectedFramesText == fCount.toString(),
-                                    accent = A2Theme.Amber
+                                    accent = activeAccent
                                 ) {
                                     selectedFramesText = fCount.toString()
                                 }
@@ -326,12 +362,12 @@ fun NewProjectWizardDialog(
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                 colors = OutlinedTextFieldDefaults.colors(
-                                    focusedTextColor = Color.White,
-                                    unfocusedTextColor = Color.White,
-                                    focusedBorderColor = A2Theme.Amber,
-                                    unfocusedBorderColor = A2Theme.GlassBorder
+                                    focusedTextColor = StudioTheme.TextPrimary,
+                                    unfocusedTextColor = StudioTheme.TextPrimary,
+                                    focusedBorderColor = activeAccent,
+                                    unfocusedBorderColor = StudioTheme.HairlineBright
                                 ),
-                                modifier = Modifier.width(84.dp)
+                                modifier = Modifier.width(74.dp)
                             )
                         }
                     }
@@ -347,15 +383,15 @@ fun NewProjectWizardDialog(
                             .padding(horizontal = 10.dp, vertical = 7.dp)
                     ) {
                         Text(
-                            text = "⚠ $riskWarning — still selectable if you want to override.",
+                            text = "$riskWarning — selectable if you want to override.",
                             color = Color(0xFFFCD34D),
                             fontSize = 10.5.sp
                         )
                     }
                 }
 
-                // 5. Canvas Background
-                Text("5. Background", color = A2Theme.TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                // 5. Canvas Background Visual Tiles
+                Text("Canvas Background", color = StudioTheme.TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -364,31 +400,61 @@ fun NewProjectWizardDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     CanvasBackgroundPreset.entries.forEach { bg ->
-                        WizardChip(
-                            label = bg.label,
-                            selected = selectedBgPreset == bg,
-                            accent = A2Theme.Accent
+                        val isSel = selectedBgPreset == bg
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (isSel) activeAccent.copy(alpha = 0.2f) else StudioTheme.PanelElevated)
+                                .border(
+                                    1.dp,
+                                    if (isSel) activeAccent else StudioTheme.Hairline,
+                                    RoundedCornerShape(10.dp)
+                                )
+                                .clickable { selectedBgPreset = bg }
+                                .padding(horizontal = 9.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(7.dp)
                         ) {
-                            selectedBgPreset = bg
+                            Box(
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .border(1.dp, StudioTheme.HairlineBright, RoundedCornerShape(4.dp))
+                            ) {
+                                if (bg.isTransparent) {
+                                    CheckerboardSwatchCanvas(modifier = Modifier.matchParentSize(), cellSize = 4.dp)
+                                } else {
+                                    val c = if (bg == CanvasBackgroundPreset.CUSTOM) Color(customBgArgb.toInt())
+                                    else Color(bg.colorArgb.toInt())
+                                    Box(modifier = Modifier.matchParentSize().background(c))
+                                }
+                            }
+                            Text(
+                                text = bg.label,
+                                color = if (isSel) StudioTheme.TextPrimary else StudioTheme.TextSecondary,
+                                fontSize = 11.sp,
+                                fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium
+                            )
                         }
                     }
                 }
+
                 if (selectedBgPreset == CanvasBackgroundPreset.CUSTOM) {
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Pick color:", color = A2Theme.TextMuted, fontSize = 10.sp)
+                        Text("Custom swatch:", color = StudioTheme.TextMuted, fontSize = 10.sp)
                         customSwatches.forEach { swatchArgb ->
                             val isSel = customBgArgb == swatchArgb
                             Box(
                                 modifier = Modifier
-                                    .size(28.dp)
+                                    .size(26.dp)
                                     .clip(CircleShape)
                                     .background(Color(swatchArgb.toInt()))
                                     .border(
                                         width = if (isSel) 2.dp else 1.dp,
-                                        color = if (isSel) Color.White else A2Theme.GlassBorder,
+                                        color = if (isSel) Color.White else StudioTheme.HairlineBright,
                                         shape = CircleShape
                                     )
                                     .clickable { customBgArgb = swatchArgb }
@@ -397,20 +463,21 @@ fun NewProjectWizardDialog(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(4.dp))
+                Spacer(modifier = Modifier.height(2.dp))
 
+                // Footer Actions
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Button(
                         onClick = onDismiss,
-                        colors = ButtonDefaults.buttonColors(containerColor = Color.White.copy(alpha = 0.08f))
+                        colors = ButtonDefaults.buttonColors(containerColor = StudioTheme.PanelElevated),
+                        shape = RoundedCornerShape(12.dp)
                     ) {
-                        Text("Cancel", color = A2Theme.TextSecondary)
+                        Text("Cancel", color = StudioTheme.TextSecondary)
                     }
-                    Spacer(modifier = Modifier.width(10.dp))
                     Button(
                         onClick = {
                             val chosenColor = if (selectedBgPreset == CanvasBackgroundPreset.CUSTOM) {
@@ -434,14 +501,21 @@ fun NewProjectWizardDialog(
                                 )
                             )
                         },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (selectedMode == ProjectType.VIDEO) A2Theme.Mint else A2Theme.Accent
-                        )
+                        colors = ButtonDefaults.buttonColors(containerColor = activeAccent),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.weight(1f)
                     ) {
                         Text(
-                            text = if (selectedMode == ProjectType.VIDEO) "Create Video Project" else "Create Drawing Project",
-                            color = A2Theme.Ink950,
+                            text = if (selectedMode == ProjectType.VIDEO) "Create Video Workspace" else "Create Drawing Workspace",
+                            color = Color.White,
                             fontWeight = FontWeight.Bold
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 }
@@ -463,24 +537,98 @@ private fun ModeForkCard(
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(14.dp))
-            .background(if (selected) accent.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.04f))
+            .background(if (selected) accent.copy(alpha = 0.16f) else StudioTheme.PanelElevated)
             .border(
                 width = if (selected) 1.5.dp else 1.dp,
-                color = if (selected) accent else A2Theme.GlassBorder,
+                color = if (selected) accent else StudioTheme.Hairline,
                 shape = RoundedCornerShape(14.dp)
             )
             .clickable { onClick() }
             .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+        verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(imageVector = icon, contentDescription = title, tint = accent, modifier = Modifier.size(18.dp))
-            Text(text = title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            Icon(imageVector = icon, contentDescription = title, tint = accent, modifier = Modifier.size(20.dp))
+            if (selected) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(accent)
+                )
+            }
         }
-        Text(text = subtitle, color = A2Theme.TextMuted, fontSize = 10.sp)
+        Text(
+            text = title,
+            color = StudioTheme.TextPrimary,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = subtitle,
+            color = StudioTheme.TextSecondary,
+            fontSize = 10.sp,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun AspectWireframeCard(
+    preset: AspectRatioPreset,
+    selected: Boolean,
+    accent: Color,
+    onClick: () -> Unit
+) {
+    val frameW: Int
+    val frameH: Int
+    when (preset) {
+        AspectRatioPreset.RATIO_16_9 -> { frameW = 28; frameH = 16 }
+        AspectRatioPreset.RATIO_9_16 -> { frameW = 14; frameH = 24 }
+        AspectRatioPreset.RATIO_1_1 -> { frameW = 20; frameH = 20 }
+        AspectRatioPreset.RATIO_4_3 -> { frameW = 24; frameH = 18 }
+        AspectRatioPreset.CUSTOM -> { frameW = 22; frameH = 16 }
+    }
+    Column(
+        modifier = Modifier
+            .width(92.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (selected) accent.copy(alpha = 0.16f) else StudioTheme.PanelElevated)
+            .border(
+                1.dp,
+                if (selected) accent else StudioTheme.Hairline,
+                RoundedCornerShape(10.dp)
+            )
+            .clickable { onClick() }
+            .padding(vertical = 8.dp, horizontal = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Box(modifier = Modifier.height(26.dp), contentAlignment = Alignment.Center) {
+            Box(
+                modifier = Modifier
+                    .size(width = frameW.dp, height = frameH.dp)
+                    .border(
+                        1.5.dp,
+                        if (selected) accent else StudioTheme.TextSecondary,
+                        RoundedCornerShape(3.dp)
+                    )
+            )
+        }
+        Text(
+            text = preset.label.substringBefore(" "),
+            color = if (selected) StudioTheme.TextPrimary else StudioTheme.TextSecondary,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            fontFamily = FontFamily.Monospace
+        )
     }
 }
 
@@ -493,20 +641,20 @@ private fun WizardChip(
 ) {
     Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(if (selected) accent.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.06f))
+            .clip(RoundedCornerShape(9.dp))
+            .background(if (selected) accent.copy(alpha = 0.22f) else StudioTheme.PanelElevated)
             .border(
                 1.dp,
-                if (selected) accent else A2Theme.GlassBorder,
-                RoundedCornerShape(10.dp)
+                if (selected) accent else StudioTheme.Hairline,
+                RoundedCornerShape(9.dp)
             )
             .clickable { onClick() }
             .padding(horizontal = 10.dp, vertical = 6.dp)
     ) {
         Text(
             text = label,
-            color = if (selected) Color.White else A2Theme.TextSecondary,
-            fontSize = 11.sp,
+            color = if (selected) StudioTheme.TextPrimary else StudioTheme.TextSecondary,
+            fontSize = 10.5.sp,
             fontFamily = FontFamily.Monospace,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
         )

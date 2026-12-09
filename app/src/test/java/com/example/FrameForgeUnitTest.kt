@@ -1248,5 +1248,49 @@ class FrameForgeUnitTest {
         assertEquals(640, overlay.width)
         assertEquals(360, overlay.height)
     }
+
+    @Test
+    fun testStudioThemeTimecodeAndProjectSearchFilters() {
+        assertEquals("00:02", com.example.frameforge.ui.theme.StudioTheme.formatDurationMmSs(48, 24))
+        assertEquals("01:05", com.example.frameforge.ui.theme.StudioTheme.formatDurationMmSs(1950, 30))
+        assertEquals("00:02:18", com.example.frameforge.ui.theme.StudioTheme.formatTimecode(66, 24))
+
+        val summaries = listOf(
+            com.example.frameforge.export.SavedProjectSummary(
+                id = "1",
+                name = "Character Walk",
+                projectType = com.example.frameforge.model.ProjectType.DRAW,
+                canvasWidth = 1920,
+                canvasHeight = 1080,
+                aspectRatioLabel = "16:9",
+                fps = 24,
+                totalFrames = 48,
+                backgroundPreset = com.example.frameforge.model.CanvasBackgroundPreset.STUDIO_PAPER,
+                backgroundColorArgb = com.example.frameforge.model.CanvasBackgroundPreset.STUDIO_PAPER.colorArgb,
+                updatedAt = 100L,
+                clipCount = 0,
+                strokeCount = 12
+            ),
+            com.example.frameforge.export.SavedProjectSummary(
+                id = "2",
+                name = "Neon Reel",
+                projectType = com.example.frameforge.model.ProjectType.VIDEO,
+                canvasWidth = 1080,
+                canvasHeight = 1920,
+                aspectRatioLabel = "9:16",
+                fps = 30,
+                totalFrames = 150,
+                backgroundPreset = com.example.frameforge.model.CanvasBackgroundPreset.PURE_BLACK,
+                backgroundColorArgb = com.example.frameforge.model.CanvasBackgroundPreset.PURE_BLACK.colorArgb,
+                updatedAt = 200L,
+                clipCount = 3,
+                strokeCount = 0
+            )
+        )
+        assertEquals(2, com.example.frameforge.ui.theme.StudioTheme.filterAndSearchProjects(summaries, null, "").size)
+        assertEquals(listOf("2"), com.example.frameforge.ui.theme.StudioTheme.filterAndSearchProjects(summaries, null, "9:16").map { it.id })
+        assertEquals(listOf("1"), com.example.frameforge.ui.theme.StudioTheme.filterAndSearchProjects(summaries, com.example.frameforge.model.ProjectType.DRAW, "walk").map { it.id })
+        assertTrue(com.example.frameforge.ui.theme.StudioTheme.filterAndSearchProjects(summaries, com.example.frameforge.model.ProjectType.VIDEO, "walk").isEmpty())
+    }
 }
 
