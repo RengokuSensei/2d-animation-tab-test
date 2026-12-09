@@ -1,6 +1,8 @@
 package com.example.frameforge.log
 
+import android.app.ActivityManager
 import android.app.Application
+import android.app.ApplicationExitInfo
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -17,6 +19,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.ConcurrentLinkedDeque
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
 
 enum class LogLevel {
@@ -69,6 +72,9 @@ object AppLogger {
     private var logFile: File? = null
     private var crashFile: File? = null
     private val diskLock = Any()
+    private val diskExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "FrameForge-LogWriter").apply { isDaemon = true }
+    }
 
     /**
      * Initializes logger, sets up disk file, and hooks into JVM uncaught exception handler.
@@ -104,8 +110,31 @@ object AppLogger {
             }
 
             i("SYSTEM", "AppLogger initialized. Device: ${Build.MANUFACTURER} ${Build.MODEL} (Android ${Build.VERSION.RELEASE}, API ${Build.VERSION.SDK_INT})")
+            capturePreviousExitInfo(application)
         } catch (e: Exception) {
             Log.e(TAG, "Error initializing AppLogger", e)
+        }
+    }
+
+    private fun capturePreviousExitInfo(context: Context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        diskExecutor.execute {
+            try {
+                val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return@execute
+                val reasons = am.getHistoricalProcessExitReasons(context.packageName, 0, 3)
+                reasons.forEach { info ->
+                    if (info.reason != ApplicationExitInfo.REASON_EXIT_SELF &&
+                        info.reason != ApplicationExitInfo.REASON_USER_REQUESTED
+                    ) {
+                        append(
+                            LogLevel.WARN,
+                            "EXIT_INFO",
+                            "Prev process exit reason=${info.reason} status=${info.status}",
+                            details = info.description ?: ""
+                        )
+                    }
+                }
+            } catch (_: Exception) {}
         }
     }
 
@@ -189,19 +218,20 @@ object AppLogger {
             memoryLogBuffer.pollFirst()
         }
 
-        // 3. Immediate Disk Flush
-        try {
-            synchronized(diskLock) {
-                logFile?.let { file ->
-                    FileOutputStream(file, true).use { fos ->
-                        val writer = fos.bufferedWriter()
-                        writer.appendLine(line)
-                        writer.flush()
-                        fos.fd.sync() // Force commit to physical storage
+        // 3. Non-blocking background disk append (avoid stalling main UI thread on fsync)
+        diskExecutor.execute {
+            try {
+                synchronized(diskLock) {
+                    logFile?.let { file ->
+                        FileOutputStream(file, true).use { fos ->
+                            val writer = fos.bufferedWriter()
+                            writer.appendLine(line)
+                            writer.flush()
+                        }
                     }
                 }
-            }
-        } catch (_: Exception) {}
+            } catch (_: Exception) {}
+        }
     }
 
     /**

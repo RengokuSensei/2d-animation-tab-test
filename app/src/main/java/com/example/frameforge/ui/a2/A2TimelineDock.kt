@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -103,6 +104,7 @@ fun A2TimelineDock(
     GlassPill(
         modifier = modifier
             .fillMaxWidth()
+            .navigationBarsPadding()
             .padding(horizontal = 14.dp, vertical = 6.dp),
         cornerRadius = 20.dp,
         elevation = 16.dp
@@ -491,15 +493,15 @@ fun A2TimelineDock(
                                         modifier = Modifier.size(12.dp)
                                     )
                                     Text(
-                                        text = if (isRecordingVoiceover) "Recording..." else "Rec Voice",
-                                        color = if (isRecordingVoiceover) Color.White else A2Theme.Rose,
+                                        text = "Rec Voice",
+                                        color = A2Theme.TextSecondary,
                                         fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold
+                                        fontWeight = FontWeight.Medium
                                     )
                                 }
                             }
 
-                            // VU Level Meter
+                            // Audio level preview badge (inactive until live mic pass)
                             Row(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(6.dp))
@@ -508,14 +510,13 @@ fun A2TimelineDock(
                                 horizontalArrangement = Arrangement.spacedBy(2.dp),
                                 verticalAlignment = Alignment.Bottom
                             ) {
-                                listOf(4.dp, 8.dp, 12.dp, 10.dp, 6.dp, 14.dp, 4.dp).forEachIndexed { i, h ->
-                                    val barColor = if (i < 4) A2Theme.Mint else if (i < 6) A2Theme.Amber else A2Theme.Rose
+                                listOf(3.dp, 3.dp, 3.dp, 3.dp, 3.dp).forEach { h ->
                                     Box(
                                         modifier = Modifier
                                             .width(3.dp)
                                             .height(h)
                                             .clip(RoundedCornerShape(1.dp))
-                                            .background(barColor)
+                                            .background(A2Theme.TextMuted.copy(alpha = 0.6f))
                                     )
                                 }
                             }
@@ -590,7 +591,7 @@ fun A2TimelineDock(
                                     contentAlignment = Alignment.CenterStart
                                 ) {
                                     Text(
-                                        text = "No B-Roll clips on Track V1. Tap '+ Video Clip' to add.",
+                                        text = "No real video on Track V1. Tap 'Import MP4' to load video.",
                                         color = A2Theme.TextSecondary,
                                         fontSize = 9.sp,
                                         fontFamily = FontFamily.Monospace
@@ -718,14 +719,14 @@ fun A2TimelineDock(
                                 .weight(1f)
                                 .height(24.dp)
                                 .clip(RoundedCornerShape(6.dp))
-                                .background(A2Theme.Rose.copy(alpha = 0.15f))
-                                .border(1.dp, A2Theme.Rose.copy(alpha = 0.3f), RoundedCornerShape(6.dp))
+                                .background(A2Theme.Rose.copy(alpha = 0.1f))
+                                .border(1.dp, A2Theme.Rose.copy(alpha = 0.25f), RoundedCornerShape(6.dp))
                                 .padding(horizontal = 8.dp),
                             contentAlignment = Alignment.CenterStart
                         ) {
                             Text(
-                                text = "Narration Voice Track · Gain: ${a1Gain.toInt()}dB",
-                                color = A2Theme.Rose,
+                                text = "Voice Track · Empty (Audio Engine next step)",
+                                color = A2Theme.TextSecondary,
                                 fontSize = 9.sp,
                                 fontFamily = FontFamily.Monospace
                             )
@@ -753,14 +754,14 @@ fun A2TimelineDock(
                                 .weight(1f)
                                 .height(24.dp)
                                 .clip(RoundedCornerShape(6.dp))
-                                .background(A2Theme.Teal.copy(alpha = 0.15f))
-                                .border(1.dp, A2Theme.Teal.copy(alpha = 0.3f), RoundedCornerShape(6.dp))
+                                .background(A2Theme.Teal.copy(alpha = 0.1f))
+                                .border(1.dp, A2Theme.Teal.copy(alpha = 0.25f), RoundedCornerShape(6.dp))
                                 .padding(horizontal = 8.dp),
                             contentAlignment = Alignment.CenterStart
                         ) {
                             Text(
-                                text = "Ambient Space Foley & BGM · Gain: ${a2Gain.toInt()}dB",
-                                color = A2Theme.Teal,
+                                text = "BGM / SFX Track · Empty (Gain ${a2Gain.toInt()}dB)",
+                                color = A2Theme.TextSecondary,
                                 fontSize = 9.sp,
                                 fontFamily = FontFamily.Monospace
                             )

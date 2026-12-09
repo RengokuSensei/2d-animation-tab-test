@@ -46,20 +46,20 @@ data class LightSourceGizmo(
 )
 
 data class CinematicVfxConfig(
-    val anamorphicBloom: Boolean = true,
+    val anamorphicBloom: Boolean = false,
     val bloomIntensity: Float = 0.45f,
-    val filmHalation: Boolean = true,
+    val filmHalation: Boolean = false,
     val halationColorArgb: Int = 0xFFFF3B30.toInt(), // Warm orange-red halation
     val chromaticAberration: Float = 4f, // Radial RGB split in pixels
     val lensDistortion: Float = 0.05f,
-    val volumetricRays: Boolean = true,
+    val volumetricRays: Boolean = false,
     val godRayCount: Int = 18,
     val filmGrain: Float = 0.15f,
     val vhsGlitchScanlines: Boolean = false,
-    val letterbox: CinemaAspectLetterbox = CinemaAspectLetterbox.CINEMASCOPE_239,
-    val particles: AtmosphericParticleType = AtmosphericParticleType.DUST_MOTES,
+    val letterbox: CinemaAspectLetterbox = CinemaAspectLetterbox.NONE,
+    val particles: AtmosphericParticleType = AtmosphericParticleType.NONE,
     val particleDensity: Int = 45,
-    val lightGizmo: LightSourceGizmo = LightSourceGizmo()
+    val lightGizmo: LightSourceGizmo = LightSourceGizmo(isEnabled = false)
 )
 
 object CinematicShaderPipeline {

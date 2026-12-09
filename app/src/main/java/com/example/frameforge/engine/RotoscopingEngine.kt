@@ -8,25 +8,34 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
+import android.util.LruCache
 import com.example.frameforge.model.VideoRotoscopingTrack
-import kotlin.math.cos
-import kotlin.math.sin
+import kotlin.math.min
 
 /**
- * Engine for 4K / 30-min Video & Audio Rotoscoping reference frames.
- * Renders high-fidelity reference motion frames and NLE Video PiP Stage.
+ * Video Rotoscoping & PiP Stage Renderer.
+ * Decodes and renders imported custom video clips without blocking the UI thread.
  */
 object RotoscopingEngine {
 
-    // Cache of synthesized reference motion video frames
-    private val frameCache = mutableMapOf<Int, Bitmap>()
+    private val referenceCache = LruCache<Int, Bitmap>(16)
+
+    private val pipBgPaint = Paint().apply {
+        color = Color.argb(210, 15, 23, 42)
+        style = Paint.Style.FILL
+        isAntiAlias = true
+    }
+
+    private val hudTextPaint = Paint().apply {
+        color = Color.argb(235, 248, 250, 252)
+        isAntiAlias = true
+        typeface = android.graphics.Typeface.MONOSPACE
+    }
 
     /**
-     * Renders the Video Stage PiP or Underlay matching A2_studio.html:
-     * - Discovers active clip on Track V1 matching playhead percent
-     * - Decodes real video frame if customVideo is set
-     * - Otherwise renders cinematic documentary B-roll with telemetry HUD and timecode
-     * - Supports both floating PiP box and full canvas underlay
+     * Renders the Video Stage PiP or Full Canvas Underlay for imported real video clips.
+     * When [syncForExport] is false (UI preview), relies strictly on non-blocking cache lookups
+     * and background async decoding so Compose draw passes never hitch or ANR.
      */
     fun renderVideoStagePiP(
         canvas: Canvas,
@@ -36,107 +45,101 @@ object RotoscopingEngine {
         totalFrames: Int,
         fps: Int,
         track: VideoRotoscopingTrack,
-        context: Context? = null
+        context: Context? = null,
+        syncForExport: Boolean = false
     ) {
-        if (!track.isEnabled || !track.pipTransform.isVisible) return
+        if (!track.isEnabled || !track.pipTransform.isVisible || track.clips.isEmpty()) return
 
-        val playPct = if (totalFrames > 1) {
-            (frameIndex.toFloat() / (totalFrames - 1)) * 100f
+        val safeTotal = totalFrames.coerceAtLeast(1)
+        val playPct = if (safeTotal > 1) {
+            (frameIndex.toFloat() / (safeTotal - 1)) * 100f
         } else 0f
 
-        val activeClip = track.clips.find { playPct >= it.startPct && playPct <= it.endPct }
-            ?: track.clips.find { it.id == track.selectedClipId }
-            ?: track.clips.firstOrNull() ?: return
+        val realClips = track.clips.filter { it.isCustomVideo && !it.videoUri.isNullOrBlank() }
+        if (realClips.isEmpty()) return
+
+        val activeClip = realClips.find { playPct in it.startPct..it.endPct }
+            ?: realClips.find { it.id == track.selectedClipId }
+            ?: realClips.firstOrNull()
+            ?: return
 
         val isUnderlay = track.pipTransform.isUnderlayMode || track.isUnderlay
         val dstRect = if (isUnderlay) {
             RectF(0f, 0f, docWidth.toFloat(), docHeight.toFloat())
         } else {
+            val w = track.pipTransform.width.coerceIn(120f, docWidth.toFloat())
+            val h = track.pipTransform.height.coerceIn(80f, docHeight.toFloat())
             RectF(
-                track.pipTransform.x,
-                track.pipTransform.y,
-                track.pipTransform.x + track.pipTransform.width,
-                track.pipTransform.y + track.pipTransform.height
+                track.pipTransform.x.coerceIn(0f, (docWidth - w).coerceAtLeast(0f)),
+                track.pipTransform.y.coerceIn(0f, (docHeight - h).coerceAtLeast(0f)),
+                track.pipTransform.x.coerceIn(0f, (docWidth - w).coerceAtLeast(0f)) + w,
+                track.pipTransform.y.coerceIn(0f, (docHeight - h).coerceAtLeast(0f)) + h
             )
         }
 
-        canvas.save()
+        val clipUri = activeClip.videoUri ?: return
+        val sourceTimeUs = VideoFrameCache.computeSourceTimeUs(
+            clip = activeClip,
+            frameIndex = frameIndex,
+            totalFrames = safeTotal,
+            fps = fps
+        )
 
-        // Clip to rounded rectangle
-        val clipPath = Path().apply {
-            addRoundRect(dstRect, 14f, 14f, Path.Direction.CW)
-        }
-        canvas.clipPath(clipPath)
-
-        var renderedRealFrame = false
-        if (activeClip.isCustomVideo && activeClip.videoUri != null && context != null) {
-            val videoBmp = VideoFrameCache.getFrame(context, activeClip.videoUri, frameIndex, fps)
-            if (videoBmp != null && !videoBmp.isRecycled) {
-                val paint = Paint().apply {
-                    alpha = (track.opacity * 255).toInt().coerceIn(10, 255)
-                    isFilterBitmap = true
-                }
-                val srcRect = Rect(0, 0, videoBmp.width, videoBmp.height)
-                canvas.drawBitmap(videoBmp, srcRect, dstRect, paint)
-                renderedRealFrame = true
+        val videoBmp = if (context != null) {
+            if (syncForExport) {
+                VideoFrameCache.getFrameSyncForExport(context, clipUri, sourceTimeUs, exactSeek = true)
+            } else {
+                VideoFrameCache.peekOrRequestAsync(context, clipUri, sourceTimeUs, exactSeek = false)
             }
+        } else null
+
+        canvas.save()
+        if (!isUnderlay) {
+            val clipPath = Path().apply {
+                addRoundRect(dstRect, 14f, 14f, Path.Direction.CW)
+            }
+            canvas.clipPath(clipPath)
+        } else {
+            canvas.clipRect(dstRect)
         }
 
-        if (!renderedRealFrame) {
-            // Procedural Cinematic Documentary B-Roll Frame (A2_studio.html specification)
-            val bgPaint = Paint().apply {
-                shader = android.graphics.LinearGradient(
-                    dstRect.left, dstRect.top, dstRect.right, dstRect.bottom,
-                    Color.rgb(15, 23, 42), // #0F172A
-                    Color.rgb(49, 16, 66), // #311042
-                    android.graphics.Shader.TileMode.CLAMP
-                )
+        if (videoBmp != null && !videoBmp.isRecycled) {
+            val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
                 alpha = (track.opacity * 255).toInt().coerceIn(10, 255)
             }
-            canvas.drawRect(dstRect, bgPaint)
-
-            // Animated Orbit & Celestial Telemetry
-            val cx = dstRect.centerX()
-            val cy = dstRect.centerY()
-            val t = frameIndex * activeClip.speed * 0.45f
-
-            // Orbit Ring
-            val orbitPaint = Paint().apply {
-                color = Color.argb(90, 137, 139, 255)
-                strokeWidth = 2f
-                style = Paint.Style.STROKE
-                isAntiAlias = true
+            // Preserve source aspect ratio centered inside dstRect (letterboxed cleanly)
+            if (isUnderlay) {
+                canvas.drawColor(Color.argb((track.opacity * 255).toInt().coerceIn(0, 255), 0, 0, 0))
+            } else {
+                canvas.drawRect(dstRect, pipBgPaint)
             }
-            canvas.drawCircle(cx + sin(t) * 20f, cy + cos(t) * 10f, dstRect.height() * 0.32f, orbitPaint)
-
-            // Revolving Star / Planet
-            val orbPaint = Paint().apply {
-                color = Color.rgb(255, 191, 105) // #FFBF69
-                style = Paint.Style.FILL
-                isAntiAlias = true
-            }
-            val orbX = cx + cos(t) * (dstRect.width() * 0.28f)
-            val orbY = cy + sin(t) * (dstRect.height() * 0.22f)
-            canvas.drawCircle(orbX, orbY, 10f, orbPaint)
+            val scale = min(dstRect.width() / videoBmp.width.coerceAtLeast(1), dstRect.height() / videoBmp.height.coerceAtLeast(1))
+            val drawW = videoBmp.width * scale
+            val drawH = videoBmp.height * scale
+            val left = dstRect.centerX() - drawW / 2f
+            val top = dstRect.centerY() - drawH / 2f
+            val fittedRect = RectF(left, top, left + drawW, top + drawH)
+            val srcRect = Rect(0, 0, videoBmp.width, videoBmp.height)
+            canvas.drawBitmap(videoBmp, srcRect, fittedRect, bitmapPaint)
+        } else if (!isUnderlay) {
+            canvas.drawRect(dstRect, pipBgPaint)
+            hudTextPaint.textSize = 14f
+            canvas.drawText(
+                "Loading ${activeClip.title}...",
+                dstRect.left + 14f,
+                dstRect.centerY(),
+                hudTextPaint
+            )
         }
 
-        // Film Timecode & Telemetry HUD Overlay
-        val hudTextPaint = Paint().apply {
-            color = Color.argb(230, 255, 255, 255)
-            textSize = if (isUnderlay) 24f else 14f
-            isAntiAlias = true
-            typeface = android.graphics.Typeface.MONOSPACE
+        if (!isUnderlay) {
+            hudTextPaint.textSize = 13f
+            val badgeText = "${activeClip.title} [${activeClip.speed}x]"
+            canvas.drawText(badgeText, dstRect.left + 12f, dstRect.top + 22f, hudTextPaint)
         }
-
-        val badgeText = "REC ● ${activeClip.title} [${activeClip.speed}x]"
-        canvas.drawText(badgeText, dstRect.left + 14f, dstRect.top + if (isUnderlay) 36f else 24f, hudTextPaint)
-
-        val timecode = String.format("SMPTE %02d:%02d:%02d", frameIndex / fps.coerceAtLeast(1), frameIndex % fps.coerceAtLeast(1), (frameIndex * 4) % 60)
-        canvas.drawText(timecode, dstRect.left + 14f, dstRect.bottom - if (isUnderlay) 24f else 14f, hudTextPaint)
 
         canvas.restore()
 
-        // Subtle glowing border around PiP box
         if (!isUnderlay) {
             val borderPaint = Paint().apply {
                 color = activeClip.colorHex.toInt()
@@ -149,8 +152,10 @@ object RotoscopingEngine {
     }
 
     /**
-     * Renders a reference rotoscoping video frame onto the drawing canvas
+     * Kept for backward compatibility; real video frames are rendered exclusively via [renderVideoStagePiP].
+     * Never paints fake silhouette artwork over user strokes when no real video is imported.
      */
+    @Suppress("UNUSED_PARAMETER")
     fun renderRotoscopingFrame(
         canvas: Canvas,
         docWidth: Int,
@@ -158,145 +163,11 @@ object RotoscopingEngine {
         frameIndex: Int,
         track: VideoRotoscopingTrack
     ) {
-        if (!track.isEnabled || track.opacity <= 0.01f) return
-
-        val videoFrameBmp = getOrGenerateReferenceFrame(frameIndex, docWidth, docHeight)
-        val paint = Paint().apply {
-            alpha = (track.opacity * 255).toInt().coerceIn(1, 255)
-            isFilterBitmap = true
-            isAntiAlias = true
-        }
-
-        val dstRect = Rect(0, 0, docWidth, docHeight)
-        canvas.drawBitmap(videoFrameBmp, null, dstRect, paint)
-    }
-
-    /**
-     * Generates or retrieves a procedural reference motion frame (Athletic Action / Running / Jumping)
-     */
-    fun getOrGenerateReferenceFrame(frameIndex: Int, width: Int, height: Int): Bitmap {
-        val cached = frameCache[frameIndex]
-        if (cached != null && cached.width == width && cached.height == height) {
-            return cached
-        }
-
-        val bmp = Bitmap.createBitmap(width.coerceAtLeast(320), height.coerceAtLeast(240), Bitmap.Config.ARGB_8888)
-        val c = Canvas(bmp)
-
-        // Subtle studio grid & reference background
-        val bgPaint = Paint().apply { color = Color.rgb(240, 244, 248) }
-        c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), bgPaint)
-
-        // Ground shadow & reference grid line
-        val gridPaint = Paint().apply {
-            color = Color.rgb(203, 213, 225)
-            strokeWidth = 2f
-            style = Paint.Style.STROKE
-        }
-        val groundY = height * 0.78f
-        c.drawLine(0f, groundY, width.toFloat(), groundY, gridPaint)
-
-        // Procedural animated rotoscoping athlete silhouette & key joints
-        // Cycle over 24 frames
-        val cycle = (frameIndex % 24) / 24.0
-        val t = cycle * 2.0 * Math.PI
-
-        val centerX = width * 0.5f + (sin(t) * width * 0.15f).toFloat()
-        val bounceY = (sin(t * 2) * height * 0.04f).toFloat()
-        val pelvisY = height * 0.52f + bounceY
-
-        val bodyPaint = Paint().apply {
-            color = Color.rgb(30, 41, 59)
-            style = Paint.Style.FILL
-            isAntiAlias = true
-        }
-        val limbPaint = Paint().apply {
-            color = Color.rgb(51, 65, 85)
-            style = Paint.Style.STROKE
-            strokeWidth = (width * 0.016f).coerceAtLeast(8f)
-            strokeCap = Paint.Cap.ROUND
-            strokeJoin = Paint.Join.ROUND
-            isAntiAlias = true
-        }
-        val jointPaint = Paint().apply {
-            color = Color.rgb(14, 165, 233) // Cyan joint tracker
-            style = Paint.Style.FILL
-            isAntiAlias = true
-        }
-
-        // Head
-        val headX = centerX + (cos(t) * 12f).toFloat()
-        val headY = pelvisY - height * 0.22f
-        val headRadius = width * 0.038f
-        c.drawCircle(headX, headY, headRadius, bodyPaint)
-
-        // Torso
-        val torsoPath = Path().apply {
-            moveTo(headX - headRadius * 0.8f, headY + headRadius * 0.8f)
-            lineTo(headX + headRadius * 0.8f, headY + headRadius * 0.8f)
-            lineTo(centerX + headRadius * 1.1f, pelvisY)
-            lineTo(centerX - headRadius * 1.1f, pelvisY)
-            close()
-        }
-        c.drawPath(torsoPath, bodyPaint)
-
-        // Legs (Running / Jumping mechanics)
-        val legLength = height * 0.16f
-        val legPhase1 = t
-        val legPhase2 = t + Math.PI
-
-        // Left Leg
-        val lKneeX = (centerX - sin(legPhase1) * 60f).toFloat()
-        val lKneeY = (pelvisY + legLength * 0.9f + cos(legPhase1) * 30f).toFloat()
-        val lFootX = (lKneeX - sin(legPhase1 + 0.5) * 50f).toFloat()
-        val lFootY = (lKneeY + legLength * 0.8f).coerceAtMost(groundY)
-        c.drawLine(centerX - 15f, pelvisY, lKneeX, lKneeY, limbPaint)
-        c.drawLine(lKneeX, lKneeY, lFootX, lFootY, limbPaint)
-        c.drawCircle(lKneeX, lKneeY, 6f, jointPaint)
-
-        // Right Leg
-        val rKneeX = (centerX - sin(legPhase2) * 60f).toFloat()
-        val rKneeY = (pelvisY + legLength * 0.9f + cos(legPhase2) * 30f).toFloat()
-        val rFootX = (rKneeX - sin(legPhase2 + 0.5) * 50f).toFloat()
-        val rFootY = (rKneeY + legLength * 0.8f).coerceAtMost(groundY)
-        c.drawLine(centerX + 15f, pelvisY, rKneeX, rKneeY, limbPaint)
-        c.drawLine(rKneeX, rKneeY, rFootX, rFootY, limbPaint)
-        c.drawCircle(rKneeX, rKneeY, 6f, jointPaint)
-
-        // Arms (Counter-swing)
-        val armLength = height * 0.13f
-        val shoulderY = headY + headRadius * 1.2f
-
-        // Left Arm
-        val lElbowX = (centerX + sin(legPhase2) * 45f).toFloat()
-        val lElbowY = (shoulderY + armLength * 0.8f).toFloat()
-        val lHandX = (lElbowX + sin(legPhase2 * 1.2) * 40f).toFloat()
-        val lHandY = (lElbowY + armLength * 0.7f).toFloat()
-        c.drawLine(centerX - 25f, shoulderY, lElbowX, lElbowY, limbPaint)
-        c.drawLine(lElbowX, lElbowY, lHandX, lHandY, limbPaint)
-
-        // Right Arm
-        val rElbowX = (centerX + sin(legPhase1) * 45f).toFloat()
-        val rElbowY = (shoulderY + armLength * 0.8f).toFloat()
-        val rHandX = (rElbowX + sin(legPhase1 * 1.2) * 40f).toFloat()
-        val rHandY = (rElbowY + armLength * 0.7f).toFloat()
-        c.drawLine(centerX + 25f, shoulderY, rElbowX, rElbowY, limbPaint)
-        c.drawLine(rElbowX, rElbowY, rHandX, rHandY, limbPaint)
-
-        // Reference HUD Watermark in top corner of rotoscoping video
-        val textPaint = Paint().apply {
-            color = Color.rgb(100, 116, 139)
-            textSize = (height * 0.024f).coerceAtLeast(16f)
-            isAntiAlias = true
-        }
-        c.drawText("ROTOSCOPE VIDEO REF • FRAME ${frameIndex + 1}/24", 24f, 40f, textPaint)
-
-        frameCache[frameIndex] = bmp
-        return bmp
+        // Deliberately no-op so user drawings are never obscured by procedural placeholder silhouettes.
     }
 
     fun clearCache() {
-        frameCache.values.forEach { if (!it.isRecycled) it.recycle() }
-        frameCache.clear()
+        referenceCache.evictAll()
+        VideoFrameCache.clear()
     }
 }

@@ -579,19 +579,20 @@ class FrameForgeUnitTest {
         )
 
         // Near frame 23 (threshold 3 frames) -> should snap to clip A end (24)
-        val snapped = com.example.frameforge.cinema.ClipEditorEngine.findMagneticSnaps(
-            queryFrame = 23,
-            clips = listOf(clipA, clipB),
-            snapThreshold = 3
+        val boundaries = listOf(clipA.startFrame, clipA.endFrame, clipB.startFrame, clipB.endFrame)
+        val snapped = com.example.frameforge.cinema.ClipEditorEngine.findMagneticSnap(
+            targetFrame = 23,
+            clipBoundaries = boundaries,
+            tolerance = 3
         )
         assertNotNull("Should snap near clip edge", snapped)
         assertEquals(24, snapped!!.frameIndex)
 
         // Far from any boundary (frame 36) -> no snap
-        val noSnap = com.example.frameforge.cinema.ClipEditorEngine.findMagneticSnaps(
-            queryFrame = 36,
-            clips = listOf(clipA, clipB),
-            snapThreshold = 3
+        val noSnap = com.example.frameforge.cinema.ClipEditorEngine.findMagneticSnap(
+            targetFrame = 36,
+            clipBoundaries = boundaries,
+            tolerance = 3
         )
         assertTrue("No snap when outside threshold", noSnap == null)
     }
@@ -790,6 +791,162 @@ class FrameForgeUnitTest {
         // The horizontal gap between column 1 and column 2 should be at least 300 units to prevent overlap
         val horizontalGap = nodeFx!!.x - nodeSource!!.x
         assertTrue("Node columns must have adequate gap (>= 300px) to prevent card overlap", horizontalGap >= 300f)
+    }
+
+    @Test
+    fun testMp4NormalizedPtsIsStrictlyMonotonic() {
+        val frameDurationUs = 1_000_000L / 12L // 12 fps (~83,333 us)
+        var prev = -1L
+        for (i in 0L until 24L) {
+            val pts = com.example.frameforge.export.Mp4Encoder.normalizePresentationTimeUs(i, frameDurationUs)
+            assertTrue("PTS must strictly increase", pts > prev)
+            assertTrue("24 frames at 12fps must stay within ~2 seconds", pts < 2_500_000L)
+            prev = pts
+        }
+        assertEquals(0L, com.example.frameforge.export.Mp4Encoder.normalizePresentationTimeUs(-5L, frameDurationUs))
+    }
+
+    @Test
+    fun testVideoFrameCacheComputeSourceTimeRespectsTrimAndSpeed() {
+        val tMid = com.example.frameforge.engine.VideoFrameCache.computeSourceTimeUs(
+            frameIndex = 12,
+            totalFrames = 24,
+            fps = 12,
+            startPct = 0f,
+            endPct = 100f,
+            sourceStartMs = 2000L,
+            sourceDurationMs = 10000L,
+            speed = 2.0f
+        )
+        // Must start >= 2,000,000 us and stay clamped within < 10,000,000 us
+        assertTrue("Trimmed clip offset must start >= 2s", tMid >= 2_000_000L)
+        assertTrue("Source time must remain within 10s video", tMid <= 10_000_000L)
+    }
+
+    @Test
+    fun testProjectStorageRoundTripPreservesTracksAndLayerProps() {
+        val ctx = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val storage = com.example.frameforge.export.ProjectStorage(ctx)
+        val project = com.example.frameforge.model.AnimationProject(
+            name = "RoundTrip Test",
+            layers = listOf(
+                com.example.frameforge.model.AnimationLayer(
+                    id = "l1",
+                    name = "Ink",
+                    blendMode = com.example.frameforge.model.BlendModeType.MULTIPLY,
+                    posZ = -120f,
+                    offsetX = 42f,
+                    onionSkinPinned = true
+                )
+            ),
+            videoTrack = com.example.frameforge.model.VideoRotoscopingTrack(
+                isEnabled = true,
+                clips = listOf(
+                    com.example.frameforge.model.A2VideoClip(
+                        id = "c1",
+                        title = "sample.mp4",
+                        startPct = 10f,
+                        endPct = 80f,
+                        sourceStartMs = 1500L,
+                        sourceDurationMs = 8000L,
+                        speed = 1.5f,
+                        isCustomVideo = true,
+                        videoUri = "/tmp/sample.mp4"
+                    )
+                ),
+                selectedClipId = "c1"
+            ),
+            pdfTrack = com.example.frameforge.pdf.PdfDocumentTrack(
+                isEnabled = true,
+                documentTitle = "Notes.pdf",
+                totalDocumentPages = 5,
+                pageIndices = listOf(0, 1, 2)
+            )
+        )
+
+        val json = storage.serializeProject(project)
+        val restored = storage.deserializeProject(json)
+
+        assertEquals("RoundTrip Test", restored.name)
+        assertEquals(com.example.frameforge.model.BlendModeType.MULTIPLY, restored.layers.first().blendMode)
+        assertEquals(-120f, restored.layers.first().posZ, 0.01f)
+        assertEquals(42f, restored.layers.first().offsetX, 0.01f)
+        assertTrue(restored.layers.first().onionSkinPinned)
+        assertTrue(restored.videoTrack.isEnabled)
+        assertEquals(1, restored.videoTrack.clips.size)
+        assertEquals("/tmp/sample.mp4", restored.videoTrack.clips.first().videoUri)
+        assertEquals(1500L, restored.videoTrack.clips.first().sourceStartMs)
+        assertEquals(8000L, restored.videoTrack.clips.first().sourceDurationMs)
+        assertTrue(restored.pdfTrack.isEnabled)
+        assertEquals("Notes.pdf", restored.pdfTrack.documentTitle)
+        assertEquals(listOf(0, 1, 2), restored.pdfTrack.pageIndices)
+    }
+
+    @Test
+    fun testDefaultVideoUnderlayAndCleanEffects() {
+        val project = com.example.frameforge.model.AnimationProject()
+        assertTrue(
+            "Video track PiP should default to underlay behind 2D cel strokes",
+            project.videoTrack.pipTransform.isUnderlayMode
+        )
+        assertFalse("Fresh project should have video track disabled until clip imported", project.videoTrack.isEnabled)
+        assertTrue("Fresh project should have no fake video clips", project.videoTrack.clips.isEmpty())
+        assertTrue("Fresh project should have no fake object transform keyframes", project.objectTracks.isEmpty())
+
+        val vfx = com.example.frameforge.cinema.CinematicVfxConfig()
+        assertFalse("Volumetric rays should default off on fresh canvas", vfx.volumetricRays)
+        assertFalse("Light gizmo should default off in VFX config", vfx.lightGizmo.isEnabled)
+        assertEquals(
+            com.example.frameforge.cinema.CinemaAspectLetterbox.NONE,
+            vfx.letterbox
+        )
+        assertEquals(
+            com.example.frameforge.cinema.AtmosphericParticleType.NONE,
+            vfx.particles
+        )
+    }
+
+    @Test
+    fun testStylusPalmFilterSelectsStylusAndRejectsRestingPalm() {
+        val palmThenStylus = com.example.frameforge.engine.StylusPalmFilter.evaluate(
+            toolTypes = intArrayOf(
+                android.view.MotionEvent.TOOL_TYPE_FINGER,
+                android.view.MotionEvent.TOOL_TYPE_STYLUS
+            ),
+            touchMajors = floatArrayOf(180f, 12f),
+            palmRejectionMode = com.example.frameforge.model.PalmRejectionMode.AUTOMATIC,
+            fingerTouchMode = com.example.frameforge.ui.a2.FingerTouchMode.DRAW,
+            isStylusStrokeInProgress = false,
+            isStylusHovering = false,
+            millisSinceLastStylusHover = Long.MAX_VALUE
+        )
+        assertTrue("Must detect stylus even on pointer index 1", palmThenStylus.isStylus)
+        assertEquals("Active index must switch to stylus index 1", 1, palmThenStylus.activePointerIndex)
+        assertFalse("Stylus stroke must not be rejected when palm rests on index 0", palmThenStylus.shouldRejectDraw)
+        assertFalse("Palm + stylus must never trigger two-finger pinch zoom", palmThenStylus.allowTwoFingerPinch)
+
+        val fingerWhileHovering = com.example.frameforge.engine.StylusPalmFilter.evaluate(
+            toolTypes = intArrayOf(android.view.MotionEvent.TOOL_TYPE_FINGER),
+            touchMajors = floatArrayOf(24f),
+            palmRejectionMode = com.example.frameforge.model.PalmRejectionMode.AUTOMATIC,
+            fingerTouchMode = com.example.frameforge.ui.a2.FingerTouchMode.DRAW,
+            isStylusStrokeInProgress = false,
+            isStylusHovering = true,
+            millisSinceLastStylusHover = 10L
+        )
+        assertTrue(
+            "Finger touch must be rejected while stylus is hovering in AUTOMATIC mode",
+            fingerWhileHovering.shouldRejectDraw
+        )
+    }
+
+    @Test
+    fun testMp4NormalizedPtsClampsNegativeIndexAndMatchesFrameDuration() {
+        val fps24DurationUs = 1_000_000L / 24L
+        assertEquals(0L, com.example.frameforge.export.Mp4Encoder.normalizePresentationTimeUs(0L, fps24DurationUs))
+        assertEquals(0L, com.example.frameforge.export.Mp4Encoder.normalizePresentationTimeUs(-12L, fps24DurationUs))
+        val frame47 = com.example.frameforge.export.Mp4Encoder.normalizePresentationTimeUs(47L, fps24DurationUs)
+        assertEquals(47L * fps24DurationUs, frame47)
     }
 }
 

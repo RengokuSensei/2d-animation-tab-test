@@ -143,7 +143,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private val _brushSmoothing = MutableStateFlow(0.4f)
     val brushSmoothing: StateFlow<Float> = _brushSmoothing.asStateFlow()
 
-    private val _palmRejectionMode = MutableStateFlow(PalmRejectionMode.FINGER_AND_STYLUS)
+    private val _palmRejectionMode = MutableStateFlow(PalmRejectionMode.AUTOMATIC)
     val palmRejectionMode: StateFlow<PalmRejectionMode> = _palmRejectionMode.asStateFlow()
 
     private val _pressureCurve = MutableStateFlow(PressureCurve.LINEAR)
@@ -369,7 +369,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private val _isTimeStretchActive = MutableStateFlow(false)
     val isTimeStretchActive: StateFlow<Boolean> = _isTimeStretchActive.asStateFlow()
 
-    private val _isShapeRecognitionEnabled = MutableStateFlow(true)
+    private val _isShapeRecognitionEnabled = MutableStateFlow(false)
     val isShapeRecognitionEnabled: StateFlow<Boolean> = _isShapeRecognitionEnabled.asStateFlow()
 
     fun setShapeRecognitionEnabled(enabled: Boolean) {
@@ -381,16 +381,23 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
     val autoAdvanceState: StateFlow<AutoAdvanceState> = autoAdvanceController.state
 
-
-
     // Undo / Redo history
     private val undoStack = Stack<AnimationProject>()
     private val redoStack = Stack<AnimationProject>()
+    private val _canUndoFlow = MutableStateFlow(false)
+    val canUndoFlow: StateFlow<Boolean> = _canUndoFlow.asStateFlow()
+    private val _canRedoFlow = MutableStateFlow(false)
+    val canRedoFlow: StateFlow<Boolean> = _canRedoFlow.asStateFlow()
 
     private var playbackJob: Job? = null
 
     init {
         refreshSavedProjects()
+    }
+
+    private fun syncUndoRedoState() {
+        _canUndoFlow.value = undoStack.isNotEmpty()
+        _canRedoFlow.value = redoStack.isNotEmpty()
     }
 
     private fun createInitialProject(): AnimationProject {
@@ -421,12 +428,14 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         if (undoStack.size > 30) {
             undoStack.removeAt(0)
         }
+        syncUndoRedoState()
     }
 
     fun undo() {
         if (undoStack.isNotEmpty()) {
             redoStack.push(_project.value)
             _project.value = undoStack.pop()
+            syncUndoRedoState()
             showStatus("Undo")
         }
     }
@@ -435,6 +444,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         if (redoStack.isNotEmpty()) {
             undoStack.push(_project.value)
             _project.value = redoStack.pop()
+            syncUndoRedoState()
             showStatus("Redo")
         }
     }
@@ -930,7 +940,15 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             }
             undoStack.clear()
             redoStack.clear()
+            syncUndoRedoState()
             showStatus("Loaded project: ${loaded.name}")
+        }
+    }
+
+    fun deleteSavedProject(id: String) {
+        if (storage.deleteProject(id)) {
+            refreshSavedProjects()
+            showStatus("Deleted project")
         }
     }
 
@@ -941,7 +959,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             canvasWidth = width,
             canvasHeight = height,
             fps = fps,
-            totalFrames = 16
+            totalFrames = 24
         )
         val initialCels = mutableListOf<DrawingCel>()
         newProj.layers.forEach { layer ->
@@ -952,6 +970,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         _project.value = newProj.copy(cels = initialCels)
         _currentFrame.value = 0
         _activeLayerId.value = newProj.layers.first().id
+        undoStack.clear()
+        redoStack.clear()
+        syncUndoRedoState()
         showStatus("Created new project: ${newProj.name}")
     }
 
@@ -959,11 +980,13 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch(Dispatchers.IO) {
             withContext(Dispatchers.Main) { showStatus("Rendering GIF frames...") }
             val p = _project.value
-            val renderedFrames = mutableListOf<Bitmap>()
             val bgColor = if (withBackground) android.graphics.Color.WHITE else null
 
-            for (f in 0 until p.totalFrames) {
-                val bmp = DrawingEngine.compositeFrame(
+            val file = storage.exportGifStreaming(
+                totalFrames = p.totalFrames,
+                fps = p.fps
+            ) { f ->
+                DrawingEngine.compositeFrame(
                     width = p.canvasWidth,
                     height = p.canvasHeight,
                     frameIndex = f,
@@ -971,17 +994,33 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     cels = p.cels,
                     backgroundColor = bgColor,
                     pdfTrack = p.pdfTrack,
-                    totalFrames = p.totalFrames
+                    totalFrames = p.totalFrames,
+                    videoTrack = p.videoTrack,
+                    colorGradingState = _colorGradingState.value,
+                    context = getApplication(),
+                    objectTracks = p.objectTracks,
+                    fps = p.fps
                 )
-                renderedFrames.add(bmp)
             }
-
-            val file = storage.exportGif(renderedFrames, p.fps)
             withContext(Dispatchers.Main) {
                 if (file != null) {
                     showStatus("GIF Exported: ${file.name}")
                 } else {
                     showStatus("GIF Export failed")
+                }
+                onComplete(file)
+            }
+        }
+    }
+
+    fun exportSvg(includeBackground: Boolean = true, onComplete: (File?) -> Unit) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val file = storage.exportFrameSvg(_project.value, _currentFrame.value, includeBackground)
+            withContext(Dispatchers.Main) {
+                if (file != null) {
+                    showStatus("SVG Exported: ${file.name}")
+                } else {
+                    showStatus("SVG Export failed")
                 }
                 onComplete(file)
             }
@@ -1050,7 +1089,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     videoTrack = p.videoTrack,
                     colorGradingState = _colorGradingState.value,
                     context = getApplication(),
-                    objectTracks = p.objectTracks
+                    objectTracks = p.objectTracks,
+                    fps = p.fps
                 )
             }
 
@@ -1095,7 +1135,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     videoTrack = p.videoTrack,
                     colorGradingState = _colorGradingState.value,
                     context = getApplication(),
-                    objectTracks = p.objectTracks
+                    objectTracks = p.objectTracks,
+                    fps = p.fps
                 )
                 val isJpg = (format == com.example.frameforge.ui.a2.ExportFormat.JPG)
                 val file = if (isJpg) {
@@ -1106,6 +1147,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 if (file != null) {
                     storage.publishImageToGallery(file, if (isJpg) "image/jpeg" else "image/png")
                 }
+                if (!bmp.isRecycled) bmp.recycle()
                 withContext(Dispatchers.Main) {
                     if (file != null) {
                         showStatus("Exported ${format.label}: ${file.name}")
@@ -1514,38 +1556,43 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     // --- NLE VIDEO TRACK & B-ROLL PiP ENGINE ---
 
     fun addVideoClip(title: String? = null, startPct: Float? = null, endPct: Float? = null) {
-        pushHistory()
-        val currentClips = _project.value.videoTrack.clips
-        val nextIdx = currentClips.size + 1
-        val clipTitle = title ?: "docu_cut_$nextIdx.mp4"
+        val track = _project.value.videoTrack
+        val selectedReal = track.clips.find { it.id == track.selectedClipId && it.isCustomVideo && !it.videoUri.isNullOrBlank() }
+            ?: track.clips.firstOrNull { it.isCustomVideo && !it.videoUri.isNullOrBlank() }
 
-        val lastEnd = currentClips.maxOfOrNull { it.endPct } ?: 0f
-        val computedStart = startPct ?: if (lastEnd < 85f) lastEnd + 2f else 15f
+        if (selectedReal == null) {
+            showStatus("Select an MP4 via Import MP4 first")
+            return
+        }
+
+        pushHistory()
+        val lastEnd = track.clips.maxOfOrNull { it.endPct } ?: 0f
+        val computedStart = startPct ?: if (lastEnd < 88f) (lastEnd + 2f).coerceAtMost(90f) else 0f
         val computedEnd = endPct ?: (computedStart + 35f).coerceAtMost(100f)
 
         val colors = listOf(0xFF0EA5E9, 0xFFA855F7, 0xFF10B981, 0xFFF59E0B, 0xFFEC4899, 0xFF6366F1)
-        val colorHex = colors[(nextIdx - 1) % colors.size]
+        val colorHex = colors[track.clips.size % colors.size]
 
-        val newClip = A2VideoClip(
-            title = clipTitle,
+        val duplicatedClip = selectedReal.copy(
+            id = java.util.UUID.randomUUID().toString(),
+            title = title ?: "${selectedReal.title} #${track.clips.size + 1}",
             startPct = computedStart,
             endPct = computedEnd,
-            speed = 1.0f,
             colorHex = colorHex
         )
 
         _project.update { p ->
             val updated = p.videoTrack.copy(
                 isEnabled = true,
-                clips = p.videoTrack.clips + newClip,
-                selectedClipId = newClip.id,
+                clips = p.videoTrack.clips + duplicatedClip,
+                selectedClipId = duplicatedClip.id,
                 pipTransform = p.videoTrack.pipTransform.copy(isVisible = true)
             )
             p.copy(videoTrack = updated)
         }
 
-        AppLogger.video("ADD_CLIP", "Added '${newClip.title}' [${newClip.startPct.toInt()}% - ${newClip.endPct.toInt()}%]")
-        showStatus("Added B-Roll Clip: ${newClip.title}")
+        AppLogger.video("ADD_CLIP", "Duplicated '${duplicatedClip.title}' [${duplicatedClip.startPct.toInt()}% - ${duplicatedClip.endPct.toInt()}%]")
+        showStatus("Added Clip Instance: ${duplicatedClip.title}")
     }
 
     fun importRealVideo(uri: Uri, fileName: String) {
@@ -1559,19 +1606,26 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 val localPath = cacheFile.absolutePath
 
                 var durationMs = 0L
+                val mmr = MediaMetadataRetriever()
                 try {
-                    val mmr = MediaMetadataRetriever()
                     mmr.setDataSource(localPath)
                     durationMs = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
-                    mmr.release()
-                } catch (_: Exception) {}
+                } finally {
+                    try { mmr.release() } catch (_: Exception) {}
+                }
 
                 withContext(Dispatchers.Main) {
                     pushHistory()
+                    val existingRealClips = _project.value.videoTrack.clips.filter { it.isCustomVideo && !it.videoUri.isNullOrBlank() }
+                    val newStart = if (existingRealClips.isEmpty()) 0f else (existingRealClips.maxOf { it.endPct } + 1f).coerceAtMost(85f)
+                    val newEnd = if (existingRealClips.isEmpty()) 100f else (newStart + 35f).coerceAtMost(100f)
+
                     val newClip = A2VideoClip(
                         title = fileName,
-                        startPct = 0f,
-                        endPct = 100f,
+                        startPct = newStart,
+                        endPct = newEnd,
+                        sourceStartMs = 0L,
+                        sourceDurationMs = durationMs,
                         speed = 1.0f,
                         colorHex = 0xFF10B981,
                         isCustomVideo = true,
@@ -1581,7 +1635,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     _project.update { p ->
                         val updated = p.videoTrack.copy(
                             isEnabled = true,
-                            clips = p.videoTrack.clips + newClip,
+                            clips = existingRealClips + newClip,
                             selectedClipId = newClip.id,
                             pipTransform = p.videoTrack.pipTransform.copy(isVisible = true)
                         )
@@ -1589,7 +1643,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     }
 
                     AppLogger.video("IMPORT_REAL_VIDEO", "Imported video '$fileName' ($durationMs ms) -> $localPath")
-                    showStatus("Imported Video: $fileName")
+                    showStatus("Imported MP4: $fileName (${(durationMs / 1000f).toInt()}s)")
                 }
             } catch (e: Exception) {
                 AppLogger.e("IMPORT_VIDEO_ERROR", "Failed to import video", e)
@@ -1608,9 +1662,11 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun splitVideoClip(clipId: String? = null, atPct: Float? = null) {
-        pushHistory()
         val track = _project.value.videoTrack
-        val targetId = clipId ?: track.selectedClipId ?: track.clips.firstOrNull()?.id ?: return
+        val targetId = clipId ?: track.selectedClipId ?: track.clips.firstOrNull()?.id ?: run {
+            showStatus("No video clip to split")
+            return
+        }
         val clip = track.clips.find { it.id == targetId } ?: return
 
         val playheadPct = atPct ?: run {
@@ -1627,13 +1683,22 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
 
+        pushHistory()
+        val origStart = clip.startPct
         val origEnd = clip.endPct
-        val firstClip = clip.copy(endPct = splitPoint - 1f)
+        val spanPct = (origEnd - origStart).coerceAtLeast(0.1f)
+        val splitRatio = ((splitPoint - origStart) / spanPct).coerceIn(0f, 1f)
+        val projectDurationMs = (_project.value.totalFrames.coerceAtLeast(1) * 1000L) / _project.value.fps.coerceAtLeast(1)
+        val clipWindowMs = (projectDurationMs * (spanPct / 100f) * clip.speed).toLong()
+        val splitOffsetMs = (clipWindowMs * splitRatio).toLong()
+
+        val firstClip = clip.copy(endPct = (splitPoint - 0.5f).coerceAtLeast(origStart + 1f))
         val secondClip = clip.copy(
             id = java.util.UUID.randomUUID().toString(),
             title = if (clip.title.contains('.')) clip.title.replace(".mp4", "_B.mp4") else "${clip.title}_B",
-            startPct = splitPoint + 1f,
+            startPct = (splitPoint + 0.5f).coerceAtMost(origEnd - 1f),
             endPct = origEnd,
+            sourceStartMs = clip.sourceStartMs + splitOffsetMs,
             colorHex = 0xFFA855F7
         )
 
@@ -1642,14 +1707,16 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             p.copy(videoTrack = p.videoTrack.copy(clips = updatedClips, selectedClipId = secondClip.id))
         }
 
-        AppLogger.video("SPLIT_CLIP", "Split '${clip.title}' at ${splitPoint.toInt()}% into two clips")
+        AppLogger.video("SPLIT_CLIP", "Split '${clip.title}' at ${splitPoint.toInt()}% (offset +${splitOffsetMs}ms)")
         showStatus("Split Clip at ${splitPoint.toInt()}%")
     }
 
     fun trimVideoClipIn(clipId: String? = null, atPlayheadPct: Float? = null) {
-        pushHistory()
         val track = _project.value.videoTrack
-        val targetId = clipId ?: track.selectedClipId ?: track.clips.firstOrNull()?.id ?: return
+        val targetId = clipId ?: track.selectedClipId ?: track.clips.firstOrNull()?.id ?: run {
+            showStatus("No video clip to trim")
+            return
+        }
         val clip = track.clips.find { it.id == targetId } ?: return
 
         val playheadPct = atPlayheadPct ?: run {
@@ -1661,7 +1728,14 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         } else {
             (clip.startPct + 6f).coerceAtMost(clip.endPct - 5f)
         }
-        val updated = clip.copy(startPct = newStart)
+        pushHistory()
+        val deltaPct = (newStart - clip.startPct).coerceAtLeast(0f)
+        val projectDurationMs = (_project.value.totalFrames.coerceAtLeast(1) * 1000L) / _project.value.fps.coerceAtLeast(1)
+        val deltaSourceMs = (projectDurationMs * (deltaPct / 100f) * clip.speed).toLong()
+        val updated = clip.copy(
+            startPct = newStart,
+            sourceStartMs = clip.sourceStartMs + deltaSourceMs
+        )
 
         _project.update { p ->
             p.copy(videoTrack = p.videoTrack.copy(clips = p.videoTrack.clips.map { if (it.id == targetId) updated else it }))

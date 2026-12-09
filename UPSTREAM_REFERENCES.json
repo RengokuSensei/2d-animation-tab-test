@@ -1,0 +1,37 @@
+{
+  "last_audited": "2026-12-09",
+  "project_license": "AGPL-3.0-only",
+  "local_references_root": "/mnt/adi/mega project/07_reference_footage_organized/android_editor_references",
+  "upstream_repos": [
+    {
+      "name": "AbsentMotion",
+      "url": "https://github.com/Comett1225/AbsentMotion.git",
+      "branch": "main",
+      "pinned_sha": "f6b9442729ba930431b34eaa83c4abdfbd293025",
+      "pinned_date": "2026-12-07",
+      "license": "Apache-2.0",
+      "owned_layers": ["core-preflight", "engine-effects", "ui-motion-keyframes"],
+      "focus": "Startup GPU/MediaCodec/Thermal hardware limit scan, GitHub community effect-pack importer (adapted to AGSL/GLES), keyframe curves, CycleLoop, BoneDynamics, BeatLink"
+    },
+    {
+      "name": "klipp",
+      "url": "https://github.com/Flabbjaxaren/klipp.git",
+      "branch": "main",
+      "pinned_sha": "1214433fe2feb397d915dcef59603ec57a53ac5d",
+      "pinned_date": "2026-12-02",
+      "license": "GPL-3.0-only",
+      "owned_layers": ["engine-media-hardening", "engine-native", "core-crash-tombstone", "ui-touch-nle"],
+      "focus": "Official Maven Media3 single A/V clock patterns (Perf LoadControl, DecodeCalibration, GPU shader effects — NO forked media3 modules), panic-safe Rust JNI (catch_unwind + tainted latch), CrashReport + ApplicationExitInfo tombstones, touch gestures (knife-back, loupe trim, 2/3-finger undo/redo), magnetic timeline, OpenDRT/AI packs"
+    },
+    {
+      "name": "videomator",
+      "url": "https://git.naxod.com/luca/videomator.git",
+      "branch": "master",
+      "pinned_sha": "408634e86918057dd2ec13f4b1c03d6368c3a919",
+      "pinned_date": "2026-11-29",
+      "license": "AGPL-3.0-only",
+      "owned_layers": ["engine-audio-authoring", "domain-tests"],
+      "focus": "MicRecorder WAV capture, WaveformPeaks + 50x pinch-zoom trimmer UI, SOLA time-stretch/pitch-shift helpers plugged into single Media3 clock (no competing AudioTrack clock), pure-Kotlin domain unit test separation"
+    }
+  ]
+}

@@ -60,11 +60,11 @@ object MermaidDiagramEngine {
                 val fromNode = parseNodeToken(leftPart)
                 val toNode = parseNodeToken(rightPart)
 
-                if (fromNode != null) nodesMap[fromNode.id] = fromNode
-                if (toNode != null) nodesMap[toNode.id] = toNode
+                mergeParsedNode(nodesMap, fromNode)
+                mergeParsedNode(nodesMap, toNode)
 
-                val fromId = fromNode?.id ?: leftPart.filter { it.isLetterOrDigit() || it == '_' }
-                val toId = toNode?.id ?: rightPart.filter { it.isLetterOrDigit() || it == '_' }
+                val fromId = fromNode?.first?.id ?: leftPart.filter { it.isLetterOrDigit() || it == '_' }
+                val toId = toNode?.first?.id ?: rightPart.filter { it.isLetterOrDigit() || it == '_' }
 
                 var edgeLabel: String? = null
                 if (arrowRaw.contains("|")) {
@@ -81,10 +81,7 @@ object MermaidDiagramEngine {
                 }
             } else {
                 // Standalone node definition e.g. A[User Label]
-                val node = parseNodeToken(line)
-                if (node != null) {
-                    nodesMap[node.id] = node
-                }
+                mergeParsedNode(nodesMap, parseNodeToken(line))
             }
         }
 
@@ -96,42 +93,54 @@ object MermaidDiagramEngine {
         )
     }
 
-    private fun parseNodeToken(token: String): MermaidNode? {
+    private fun mergeParsedNode(
+        nodesMap: MutableMap<String, MermaidNode>,
+        parsed: Pair<MermaidNode, Boolean>?
+    ) {
+        if (parsed == null) return
+        val (node, isExplicitShape) = parsed
+        // Preserve an explicit shape/label (e.g., Auth{Authenticate}) when later edges reference bare "Auth".
+        if (isExplicitShape || !nodesMap.containsKey(node.id)) {
+            nodesMap[node.id] = node
+        }
+    }
+
+    private fun parseNodeToken(token: String): Pair<MermaidNode, Boolean>? {
         val trimmed = token.trim()
         if (trimmed.isEmpty()) return null
 
         // Cylinder [( ... )]
         val cyl = Regex("""^([a-zA-Z0-9_]+)\s*\[\((.*?)\)]$""").find(trimmed)
-        if (cyl != null) return MermaidNode(cyl.groupValues[1], cyl.groupValues[2].ifBlank { cyl.groupValues[1] }, ExcalidrawShapeType.CYLINDER)
+        if (cyl != null) return MermaidNode(cyl.groupValues[1], cyl.groupValues[2].ifBlank { cyl.groupValues[1] }, ExcalidrawShapeType.CYLINDER) to true
 
         // Stadium ([ ... ])
         val stadium = Regex("""^([a-zA-Z0-9_]+)\s*\(\[(.*?)]\)$""").find(trimmed)
-        if (stadium != null) return MermaidNode(stadium.groupValues[1], stadium.groupValues[2].ifBlank { stadium.groupValues[1] }, ExcalidrawShapeType.ROUNDED_RECT)
+        if (stadium != null) return MermaidNode(stadium.groupValues[1], stadium.groupValues[2].ifBlank { stadium.groupValues[1] }, ExcalidrawShapeType.ROUNDED_RECT) to true
 
         // Circle (( ... ))
         val circle = Regex("""^([a-zA-Z0-9_]+)\s*\(\((.*?)\)\)$""").find(trimmed)
-        if (circle != null) return MermaidNode(circle.groupValues[1], circle.groupValues[2].ifBlank { circle.groupValues[1] }, ExcalidrawShapeType.ELLIPSE)
+        if (circle != null) return MermaidNode(circle.groupValues[1], circle.groupValues[2].ifBlank { circle.groupValues[1] }, ExcalidrawShapeType.ELLIPSE) to true
 
         // Hexagon {{ ... }} -> map to Hexagon/Rounded container
         val hex = Regex("""^([a-zA-Z0-9_]+)\s*\{\{(.*?)}}$""").find(trimmed)
-        if (hex != null) return MermaidNode(hex.groupValues[1], hex.groupValues[2].ifBlank { hex.groupValues[1] }, ExcalidrawShapeType.ROUNDED_RECT)
+        if (hex != null) return MermaidNode(hex.groupValues[1], hex.groupValues[2].ifBlank { hex.groupValues[1] }, ExcalidrawShapeType.ROUNDED_RECT) to true
 
         // Diamond { ... }
         val diamond = Regex("""^([a-zA-Z0-9_]+)\s*\{(.*?)}$""").find(trimmed)
-        if (diamond != null) return MermaidNode(diamond.groupValues[1], diamond.groupValues[2].ifBlank { diamond.groupValues[1] }, ExcalidrawShapeType.DIAMOND)
+        if (diamond != null) return MermaidNode(diamond.groupValues[1], diamond.groupValues[2].ifBlank { diamond.groupValues[1] }, ExcalidrawShapeType.DIAMOND) to true
 
         // Rectangle [ ... ]
         val rect = Regex("""^([a-zA-Z0-9_]+)\s*\[(.*?)]$""").find(trimmed)
-        if (rect != null) return MermaidNode(rect.groupValues[1], rect.groupValues[2].ifBlank { rect.groupValues[1] }, ExcalidrawShapeType.RECTANGLE)
+        if (rect != null) return MermaidNode(rect.groupValues[1], rect.groupValues[2].ifBlank { rect.groupValues[1] }, ExcalidrawShapeType.RECTANGLE) to true
 
         // Rounded ( ... )
         val rounded = Regex("""^([a-zA-Z0-9_]+)\s*\((.*?)\)$""").find(trimmed)
-        if (rounded != null) return MermaidNode(rounded.groupValues[1], rounded.groupValues[2].ifBlank { rounded.groupValues[1] }, ExcalidrawShapeType.ROUNDED_RECT)
+        if (rounded != null) return MermaidNode(rounded.groupValues[1], rounded.groupValues[2].ifBlank { rounded.groupValues[1] }, ExcalidrawShapeType.ROUNDED_RECT) to true
 
         // Plain word ID
         val plainId = trimmed.takeWhile { it.isLetterOrDigit() || it == '_' }
         if (plainId.isNotEmpty()) {
-            return MermaidNode(plainId, plainId, ExcalidrawShapeType.RECTANGLE)
+            return MermaidNode(plainId, plainId, ExcalidrawShapeType.RECTANGLE) to false
         }
         return null
     }

@@ -1,0 +1,30 @@
+FrameForge (2d-animation-tab-test)
+License: GNU Affero General Public License v3.0 (AGPL-3.0)
+
+================================================================================
+UPSTREAM ATTRIBUTIONS & NOTICES
+================================================================================
+
+1. AbsentMotion (Apache License 2.0)
+--------------------------------------------------------------------------------
+AbsentMotion
+Copyright 2026 The AbsentMotion authors
+
+Based on AbsentMotion by the AbsentMotion authors,
+https://github.com/Comett1225/AbsentMotion
+
+Anyone who redistributes AbsentMotion or builds on it must keep this NOTICE
+file and show the credit above where their app lists licences or credits.
+
+2. Klipp (GNU General Public License v3.0)
+--------------------------------------------------------------------------------
+Klipp
+https://github.com/Flabbjaxaren/klipp
+Licensed under GPL-3.0-only; combined under GPL-3.0 Section 13 / AGPL-3.0
+Section 13 with this AGPL-3.0 application.
+
+3. Videomator (GNU Affero General Public License v3.0)
+--------------------------------------------------------------------------------
+Videomator
+https://git.naxod.com/luca/videomator
+Licensed under AGPL-3.0-only.

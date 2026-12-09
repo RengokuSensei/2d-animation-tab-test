@@ -11,8 +11,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -52,6 +54,7 @@ fun GalleryDialog(
     savedProjects: List<Pair<String, String>>,
     onLoadProject: (String) -> Unit,
     onNewProject: (String) -> Unit,
+    onSaveCurrentProject: () -> Unit = {},
     onClose: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -60,6 +63,8 @@ fun GalleryDialog(
     Surface(
         modifier = modifier
             .fillMaxSize()
+            .statusBarsPadding()
+            .navigationBarsPadding()
             .testTag("gallery_fullscreen_view"),
         color = GalleryBg
     ) {
@@ -90,6 +95,20 @@ fun GalleryDialog(
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    // Save Current Project button
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0xFF10B981))
+                            .clickable { onSaveCurrentProject() }
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Save Current", color = Color(0xFF0F1115), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+
+                    Spacer(modifier = Modifier.width(8.dp))
+
                     // New Canvas "+" button
                     Row(
                         modifier = Modifier
@@ -149,45 +168,51 @@ fun GalleryDialog(
             Spacer(modifier = Modifier.height(20.dp))
 
             // Projects Grid
-            val allProjects = remember(savedProjects) {
-                if (savedProjects.isEmpty()) {
-                    listOf("Studio Sequence 01" to "24 frames • 1080p")
-                } else savedProjects
-            }
-
-            LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = 200.dp),
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-                modifier = Modifier.fillMaxSize()
-            ) {
-                items(allProjects) { (title, subtitle) ->
-                    Card(
-                        modifier = Modifier
-                            .height(160.dp)
-                            .clickable {
-                                onLoadProject(title)
-                                onClose()
-                            }
-                            .testTag("gallery_project_card_$title"),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = CardDefaults.cardColors(containerColor = Color(0xFF1B1E28)),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0x33FFFFFF))
-                    ) {
-                        Column(modifier = Modifier.fillMaxSize()) {
-                            // Thumbnail placeholder
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .weight(1f)
-                                    .background(Color(0xFF242A38)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(Icons.Default.Movie, contentDescription = null, tint = ProcreateBlue, modifier = Modifier.size(36.dp))
-                            }
-                            Column(modifier = Modifier.padding(10.dp)) {
-                                Text(title, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
-                                Text(subtitle, color = Color.Gray, fontSize = 10.sp)
+            if (savedProjects.isEmpty()) {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "No saved projects yet. Tap 'Save Current' above to save this animation.",
+                        color = Color.LightGray,
+                        fontSize = 13.sp
+                    )
+                }
+            } else {
+                LazyVerticalGrid(
+                    columns = GridCells.Adaptive(minSize = 200.dp),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    items(savedProjects) { (projectId, projectName) ->
+                        Card(
+                            modifier = Modifier
+                                .height(160.dp)
+                                .clickable {
+                                    onLoadProject(projectId)
+                                    onClose()
+                                }
+                                .testTag("gallery_project_card_$projectName"),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = CardDefaults.cardColors(containerColor = Color(0xFF1B1E28)),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0x33FFFFFF))
+                        ) {
+                            Column(modifier = Modifier.fillMaxSize()) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .weight(1f)
+                                        .background(Color(0xFF242A38)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Default.Movie, contentDescription = null, tint = ProcreateBlue, modifier = Modifier.size(36.dp))
+                                }
+                                Column(modifier = Modifier.padding(10.dp)) {
+                                    Text(projectName, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, maxLines = 1)
+                                    Text("ID: ${projectId.take(8)}", color = Color.Gray, fontSize = 10.sp)
+                                }
                             }
                         }
                     }

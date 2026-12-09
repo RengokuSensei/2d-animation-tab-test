@@ -3,6 +3,7 @@ package com.example.frameforge.ui.a2
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -10,7 +11,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -19,12 +22,14 @@ import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FilterDrama
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Redo
 import androidx.compose.material.icons.filled.RotateRight
+import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Timeline
@@ -83,6 +88,8 @@ fun A2TopTrayBar(
     onOpenObjectLibrary: () -> Unit,
     onOpenExportModal: () -> Unit,
     onOpenLogs: () -> Unit = {},
+    onSaveProject: () -> Unit = {},
+    onOpenProjectsGallery: () -> Unit = {},
     onToggleZenMode: () -> Unit,
     onExportMp4: () -> Unit,
     modifier: Modifier = Modifier
@@ -90,8 +97,10 @@ fun A2TopTrayBar(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
+            .statusBarsPadding()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         // LEFT PILL: Project Title, Pages, PDF Shelf, Photo Inspector
@@ -104,12 +113,39 @@ fun A2TopTrayBar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                // Projects Gallery
+                IconButton(
+                    onClick = onOpenProjectsGallery,
+                    modifier = Modifier.size(26.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.FolderOpen,
+                        contentDescription = "Projects Gallery",
+                        tint = A2Theme.Accent,
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
+
+                // Quick Save Project
+                IconButton(
+                    onClick = onSaveProject,
+                    modifier = Modifier.size(26.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Save,
+                        contentDescription = "Save Project",
+                        tint = A2Theme.Mint,
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
+
                 // Title
                 Text(
                     text = projectTitle,
                     color = Color.White,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.Bold,
+                    maxLines = 1,
                     modifier = Modifier.padding(horizontal = 4.dp)
                 )
 

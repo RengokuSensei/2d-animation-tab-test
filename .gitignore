@@ -54,4 +54,5 @@ debug.keystore.base64
 # Rust build artifacts
 target/
 rust-core/target/
+app/src/main/jniLibs/
 

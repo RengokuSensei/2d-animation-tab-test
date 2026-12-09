@@ -27,13 +27,16 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -62,6 +65,7 @@ import com.example.frameforge.model.PalmRejectionMode
 import com.example.frameforge.model.PressureCurve
 import com.example.frameforge.model.ToolType
 import com.example.frameforge.ui.StudioCanvas
+import com.example.frameforge.ui.popovers.GalleryDialog
 import com.example.frameforge.viewmodel.StudioViewModel
 
 @Composable
@@ -90,7 +94,20 @@ fun A2StudioScreen(
     val nodeGraph by viewModel.nodeGraph.collectAsState()
     val velocityCurveState by viewModel.velocityCurveState.collectAsState()
     val colorGradingState by viewModel.colorGradingState.collectAsState()
-    val multiplaneStageState by viewModel.multiplaneStageState.collectAsState()
+    val shiftAndTraceState by viewModel.shiftAndTraceState.collectAsState()
+    val autoAdvanceState by viewModel.autoAdvanceState.collectAsState()
+    val cinematicVfxConfig by viewModel.cinematicVfxConfig.collectAsState()
+    val rotoscopingState by viewModel.rotoscopingState.collectAsState()
+    val motionTrackingState by viewModel.motionTrackingState.collectAsState()
+    val adjustmentState by viewModel.adjustmentState.collectAsState()
+    val selectionState by viewModel.selectionState.collectAsState()
+    val transformState by viewModel.transformState.collectAsState()
+    val selectedBoneId by viewModel.selectedBoneId.collectAsState()
+    val isIkMode by viewModel.isIkMode.collectAsState()
+    val canUndo by viewModel.canUndoFlow.collectAsState()
+    val canRedo by viewModel.canRedoFlow.collectAsState()
+    val statusMessage by viewModel.statusMessage.collectAsState()
+    val savedProjects by viewModel.savedProjects.collectAsState()
     val isPdfImportDialogOpen by viewModel.isPdfImportDialogOpen.collectAsState()
     val pdfFile by viewModel.pdfFile.collectAsState()
     val pdfDocumentTitle by viewModel.pdfDocumentTitle.collectAsState()
@@ -100,6 +117,7 @@ fun A2StudioScreen(
     var isZenMode by remember { mutableStateOf(false) }
 
     // Dialog & Tray Visibility
+    var isToolWheelExpanded by remember { mutableStateOf(true) }
     var isColorWheelOpen by remember { mutableStateOf(false) }
     var isBrushesMarketOpen by remember { mutableStateOf(false) }
     var isPrecisionGridEnabled by remember { mutableStateOf(false) }
@@ -108,11 +126,10 @@ fun A2StudioScreen(
     var isPrecisionMeasureEnabled by remember { mutableStateOf(false) }
     var isPrecisionGuideEnabled by remember { mutableStateOf(false) }
     var precisionGuideType by remember { mutableStateOf(GuideType.ARC) }
-    var isPrecisionRecogEnabled by remember { mutableStateOf(true) }
+    val isPrecisionRecogEnabled by viewModel.isShapeRecognitionEnabled.collectAsState()
 
     var isPdfShelfOpen by remember { mutableStateOf(false) }
-    var pdfCurrentPage by remember { mutableIntStateOf(12) }
-    var isPdfOnStage by remember { mutableStateOf(false) }
+    var pdfCurrentPage by remember { mutableIntStateOf(1) }
 
     var isPhotoInspectorOpen by remember { mutableStateOf(false) }
     var stagedPhotoBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
@@ -130,9 +147,10 @@ fun A2StudioScreen(
 
     var isSceneBgVisible by remember { mutableStateOf(true) }
     var canvasRotationAngle by remember { mutableFloatStateOf(0f) }
-    var currentFps by remember { mutableIntStateOf(12) }
+    var resetViewportSignal by remember { mutableIntStateOf(0) }
+    var isGalleryOpen by remember { mutableStateOf(false) }
     var isTimelineExpanded by remember { mutableStateOf(false) }
-    var isRecordingVoiceover by remember { mutableStateOf(false) }
+    val isRecordingVoiceover = false
 
     // Export State
     var isExportingMp4 by remember { mutableStateOf(false) }
@@ -196,8 +214,9 @@ fun A2StudioScreen(
         }
     }
 
-    BackHandler(enabled = isZenMode || isColorWheelOpen || isBrushesMarketOpen || isPdfShelfOpen || isPhotoInspectorOpen || isWorkspaceSettingsOpen || isObjectLibraryOpen || isExportModalOpen || isLogsModalOpen || currentMode != A2StudioMode.DRAW) {
+    BackHandler(enabled = isZenMode || isGalleryOpen || isColorWheelOpen || isBrushesMarketOpen || isPdfShelfOpen || isPhotoInspectorOpen || isWorkspaceSettingsOpen || isObjectLibraryOpen || isExportModalOpen || isLogsModalOpen || currentMode != A2StudioMode.DRAW) {
         if (isZenMode) isZenMode = false
+        else if (isGalleryOpen) isGalleryOpen = false
         else if (isLogsModalOpen) isLogsModalOpen = false
         else if (isColorWheelOpen) isColorWheelOpen = false
         else if (isBrushesMarketOpen) isBrushesMarketOpen = false
@@ -209,6 +228,24 @@ fun A2StudioScreen(
         else if (currentMode != A2StudioMode.DRAW) currentMode = A2StudioMode.DRAW
     }
 
+    fun shareExportedFile(file: java.io.File, mimeType: String, title: String) {
+        try {
+            val contentUri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                file
+            )
+            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                type = mimeType
+                putExtra(Intent.EXTRA_STREAM, contentUri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(Intent.createChooser(shareIntent, title))
+        } catch (e: Exception) {
+            AppLogger.e("EXPORT_SHARE_ERROR", "Failed to share $title", e)
+        }
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -218,7 +255,9 @@ fun A2StudioScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(top = if (isZenMode) 0.dp else 48.dp, bottom = if (isZenMode) 0.dp else 56.dp),
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(top = if (isZenMode) 0.dp else 56.dp, bottom = if (isZenMode) 0.dp else 64.dp),
             contentAlignment = Alignment.Center
         ) {
             Box(
@@ -229,31 +268,6 @@ fun A2StudioScreen(
                     .background(if (isSceneBgVisible) SolidColor(selectedPaperPreset.color) else SolidColor(A2Theme.Ink900))
                     .border(1.dp, A2Theme.GlassBorder, RoundedCornerShape(16.dp))
             ) {
-                // PDF Reference Staged Layer (underneath drawing)
-                if (isPdfOnStage) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(Color.White.copy(alpha = 0.85f))
-                            .padding(24.dp)
-                    ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(
-                                text = "PDF Fig 12.1 · Orbital Kinematics (Page $pdfCurrentPage)",
-                                color = Color(0xFF1E293B),
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "v(t) = v₀ + ∫ a(t) dt",
-                                color = Color(0xFF475569),
-                                fontSize = 12.sp,
-                                fontFamily = FontFamily.Monospace
-                            )
-                        }
-                    }
-                }
-
                 // 144Hz Zero-Latency Drawing Canvas
                 StudioCanvas(
                     project = project,
@@ -261,8 +275,8 @@ fun A2StudioScreen(
                     currentTool = currentTool,
                     currentStroke = currentStroke,
                     onionSkinConfig = onionSkinConfig,
-                    selectedBoneId = null,
-                    isIkMode = false,
+                    selectedBoneId = selectedBoneId,
+                    isIkMode = isIkMode,
                     isCanvasLocked = isCanvasLocked,
                     paperPreset = selectedPaperPreset,
                     isGridEnabled = isPrecisionGridEnabled,
@@ -273,17 +287,28 @@ fun A2StudioScreen(
                     palmRejectionMode = palmRejectionMode,
                     fingerTouchMode = fingerTouchMode,
                     pressureCurve = pressureCurve,
+                    adjustmentState = adjustmentState,
+                    selectionState = selectionState,
+                    transformState = transformState,
+                    cinematicVfxConfig = cinematicVfxConfig,
+                    shiftAndTraceState = shiftAndTraceState,
+                    autoAdvanceState = autoAdvanceState,
+                    rotoscopingState = rotoscopingState,
+                    motionTrackingState = motionTrackingState,
                     colorGradingState = colorGradingState,
                     stagedPhotoBitmap = stagedPhotoBitmap,
                     photoOpacity = photoOpacity,
                     photoFlipH = photoFlipH,
                     photoFlipV = photoFlipV,
+                    rotationAngle = canvasRotationAngle,
+                    resetViewportSignal = resetViewportSignal,
+                    onResetRotation = { canvasRotationAngle = 0f },
                     onStartStroke = { x, y, p -> viewModel.startStroke(x, y, p) },
                     onUpdateStroke = { x, y, p -> viewModel.updateStroke(x, y, p) },
                     onUpdateStrokeBatch = { pts -> viewModel.updateStrokeBatch(pts) },
                     onFinishStroke = { viewModel.finishStroke() },
-                    onSelectBone = {},
-                    onSolveIk = { _, _ -> },
+                    onSelectBone = { viewModel.setSelectedBone(it) },
+                    onSolveIk = { x, y -> viewModel.solveIkForLimb(x, y) },
                     modifier = Modifier.fillMaxSize()
                 )
 
@@ -310,16 +335,19 @@ fun A2StudioScreen(
                 onTogglePdfShelf = { isPdfShelfOpen = !isPdfShelfOpen },
                 isPhotoInspectorOpen = isPhotoInspectorOpen,
                 onTogglePhotoInspector = { isPhotoInspectorOpen = !isPhotoInspectorOpen },
-                canUndo = true,
+                canUndo = canUndo,
                 onUndo = { viewModel.undo() },
-                canRedo = true,
+                canRedo = canRedo,
                 onRedo = { viewModel.redo() },
                 isOnionActive = onionSkinConfig.enabled,
                 onToggleOnionPopover = { isOnionPopoverOpen = !isOnionPopoverOpen },
                 layerCount = project.layers.size,
                 onToggleLayersPopover = { isLayersPopoverOpen = !isLayersPopoverOpen },
                 currentZoom = 1.0f,
-                onChangeZoom = {},
+                onChangeZoom = {
+                    resetViewportSignal++
+                    canvasRotationAngle = 0f
+                },
                 rotationAngle = canvasRotationAngle,
                 onRotateCanvas = { canvasRotationAngle = (canvasRotationAngle + 15f) % 360f },
                 onOpenStylusSettings = { isStylusModalOpen = true },
@@ -327,6 +355,8 @@ fun A2StudioScreen(
                 onOpenObjectLibrary = { isObjectLibraryOpen = true },
                 onOpenExportModal = { isExportModalOpen = true },
                 onOpenLogs = { isLogsModalOpen = true },
+                onSaveProject = { viewModel.saveCurrentProject() },
+                onOpenProjectsGallery = { isGalleryOpen = true },
                 onToggleZenMode = { isZenMode = true },
                 onExportMp4 = {
                     isExportingMp4 = true
@@ -334,82 +364,111 @@ fun A2StudioScreen(
                         isExportingMp4 = false
                         if (file != null && file.exists()) {
                             Toast.makeText(context, "Exported MP4: ${file.name}", Toast.LENGTH_LONG).show()
-                            try {
-                                val contentUri = FileProvider.getUriForFile(
-                                    context,
-                                    "${context.packageName}.fileprovider",
-                                    file
-                                )
-                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                    type = "video/mp4"
-                                    putExtra(Intent.EXTRA_STREAM, contentUri)
-                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                }
-                                context.startActivity(Intent.createChooser(shareIntent, "Share MP4 Animation"))
-                            } catch (e: Exception) {
-                                AppLogger.e("EXPORT_SHARE_ERROR", "Failed to share MP4", e)
-                            }
+                            shareExportedFile(file, "video/mp4", "Share MP4 Animation")
                         } else {
-                            Toast.makeText(context, "Export completed to Movies/FrameForge", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, "Export failed", Toast.LENGTH_SHORT).show()
                         }
                     }
                 },
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 28.dp)
+                modifier = Modifier.align(Alignment.TopCenter)
             )
         }
 
-        // 3. LEFT DOCK: RADIAL TOOL WHEEL & PRECISION STACK
+        // Floating Non-Blocking Status Banner
+        if (!isZenMode && !statusMessage.isNullOrBlank()) {
+            GlassPill(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = 58.dp),
+                cornerRadius = 12.dp,
+                elevation = 8.dp
+            ) {
+                Text(
+                    text = statusMessage ?: "",
+                    color = A2Theme.Mint,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                )
+            }
+        }
+
+        // 3. LEFT DOCK: COLLAPSIBLE RADIAL TOOL WHEEL & PRECISION STACK (Cleanly positioned below top bar)
         if (!isZenMode && currentMode == A2StudioMode.DRAW) {
             Column(
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    .offset(x = 14.dp, y = 56.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                    .statusBarsPadding()
+                    .padding(start = 14.dp, top = 60.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // Concepts 8-Wedge Radial Tool Wheel with Inner Hub
-                A2RadialToolWheel(
-                    currentTool = currentTool,
-                    onSelectTool = { viewModel.setTool(it) },
-                    brushColor = brushColor,
-                    onOpenColorWheel = { isColorWheelOpen = !isColorWheelOpen },
-                    brushSize = brushSize,
-                    onSetBrushSize = { viewModel.setBrushSize(it) },
-                    brushOpacity = brushOpacity,
-                    onSetBrushOpacity = { viewModel.setBrushOpacity(it) },
-                    brushSmoothing = brushSmoothing,
-                    onSetBrushSmoothing = { viewModel.setBrushSmoothing(it) },
-                    onOpenBrushesMarket = { isBrushesMarketOpen = true },
-                    canUndo = true,
-                    onUndo = { viewModel.undo() },
-                    canRedo = true,
-                    onRedo = { viewModel.redo() }
-                )
+                GlassPill(
+                    modifier = Modifier.clickable { isToolWheelExpanded = !isToolWheelExpanded },
+                    cornerRadius = 10.dp,
+                    elevation = 6.dp
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Build,
+                            contentDescription = "Toggle Tool Wheel",
+                            tint = A2Theme.Accent,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = if (isToolWheelExpanded) "Hide Wheel" else "Tools · ${currentTool.label}",
+                            color = Color.White,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
 
-                // Precision Stack
-                A2PrecisionStack(
-                    isGridEnabled = isPrecisionGridEnabled,
-                    onToggleGrid = { isPrecisionGridEnabled = it },
-                    gridType = precisionGridType,
-                    onChangeGridType = { precisionGridType = it },
-                    isSnapEnabled = isPrecisionSnapEnabled,
-                    onToggleSnap = { isPrecisionSnapEnabled = it },
-                    isMeasureEnabled = isPrecisionMeasureEnabled,
-                    onToggleMeasure = { isPrecisionMeasureEnabled = it },
-                    isGuideEnabled = isPrecisionGuideEnabled,
-                    onToggleGuide = { isPrecisionGuideEnabled = it },
-                    guideType = precisionGuideType,
-                    onChangeGuideType = { precisionGuideType = it },
-                    isRecognitionEnabled = isPrecisionRecogEnabled,
-                    onToggleRecognition = {
-                        isPrecisionRecogEnabled = it
-                        viewModel.setShapeRecognitionEnabled(it)
-                    },
-                    onInsertText = { isTextModalOpen = true },
-                    onImportPhotoRef = { isPhotoInspectorOpen = true },
-                    onClearLayer = { viewModel.clearCurrentCel() }
-                )
+                if (isToolWheelExpanded) {
+                    A2RadialToolWheel(
+                        currentTool = currentTool,
+                        onSelectTool = { viewModel.setTool(it) },
+                        brushColor = brushColor,
+                        onOpenColorWheel = { isColorWheelOpen = !isColorWheelOpen },
+                        brushSize = brushSize,
+                        onSetBrushSize = { viewModel.setBrushSize(it) },
+                        brushOpacity = brushOpacity,
+                        onSetBrushOpacity = { viewModel.setBrushOpacity(it) },
+                        brushSmoothing = brushSmoothing,
+                        onSetBrushSmoothing = { viewModel.setBrushSmoothing(it) },
+                        onOpenBrushesMarket = { isBrushesMarketOpen = true },
+                        canUndo = canUndo,
+                        onUndo = { viewModel.undo() },
+                        canRedo = canRedo,
+                        onRedo = { viewModel.redo() }
+                    )
+
+                    A2PrecisionStack(
+                        isGridEnabled = isPrecisionGridEnabled,
+                        onToggleGrid = { isPrecisionGridEnabled = it },
+                        gridType = precisionGridType,
+                        onChangeGridType = { precisionGridType = it },
+                        isSnapEnabled = isPrecisionSnapEnabled,
+                        onToggleSnap = { isPrecisionSnapEnabled = it },
+                        isMeasureEnabled = isPrecisionMeasureEnabled,
+                        onToggleMeasure = { isPrecisionMeasureEnabled = it },
+                        isGuideEnabled = isPrecisionGuideEnabled,
+                        onToggleGuide = { isPrecisionGuideEnabled = it },
+                        guideType = precisionGuideType,
+                        onChangeGuideType = { precisionGuideType = it },
+                        isRecognitionEnabled = isPrecisionRecogEnabled,
+                        onToggleRecognition = {
+                            viewModel.setShapeRecognitionEnabled(it)
+                        },
+                        onInsertText = { isTextModalOpen = true },
+                        onImportPhotoRef = { isPhotoInspectorOpen = true },
+                        onClearLayer = { viewModel.clearCurrentCel() }
+                    )
+                }
             }
         }
 
@@ -425,9 +484,8 @@ fun A2StudioScreen(
                 onSelectFrame = { viewModel.setCurrentFrame(it) },
                 onAddFrame = { viewModel.addFrame() },
                 onDuplicateFrame = { viewModel.duplicateCurrentFrame() },
-                fps = currentFps,
+                fps = project.fps,
                 onChangeFps = {
-                    currentFps = it
                     viewModel.setFps(it)
                 },
                 isExpanded = isTimelineExpanded,
@@ -435,7 +493,14 @@ fun A2StudioScreen(
                 videoClips = project.videoTrack.clips,
                 selectedClipId = project.videoTrack.selectedClipId,
                 onSelectClip = { viewModel.selectVideoClip(it) },
-                onAddVideoClip = { viewModel.addVideoClip() },
+                onAddVideoClip = {
+                    val hasReal = project.videoTrack.clips.any { it.isCustomVideo && !it.videoUri.isNullOrBlank() }
+                    if (hasReal) {
+                        viewModel.addVideoClip()
+                    } else {
+                        videoPickerLauncher.launch("video/*")
+                    }
+                },
                 onImportRealVideo = { videoPickerLauncher.launch("video/*") },
                 onRazorSplit = { viewModel.splitVideoClip() },
                 onTrimIn = { viewModel.trimVideoClipIn() },
@@ -446,7 +511,9 @@ fun A2StudioScreen(
                 onTogglePipUnderlay = { viewModel.toggleVideoUnderlayMode() },
                 isPipVisible = project.videoTrack.pipTransform.isVisible,
                 isUnderlayMode = project.videoTrack.pipTransform.isUnderlayMode,
-                onToggleRecordVoiceover = { isRecordingVoiceover = !isRecordingVoiceover },
+                onToggleRecordVoiceover = {
+                    viewModel.showStatus("Voiceover recording arrives in Audio Engine pass")
+                },
                 isRecordingVoiceover = isRecordingVoiceover,
                 modifier = Modifier.align(Alignment.BottomCenter)
             )
@@ -471,7 +538,8 @@ fun A2StudioScreen(
                 },
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .offset(y = if (isTimelineExpanded) (-264).dp else (-54).dp)
+                    .navigationBarsPadding()
+                    .offset(y = if (isTimelineExpanded) (-264).dp else (-58).dp)
             )
 
             // 4c. CONCEPTS MINI RADAR NAVIGATOR (Bottom Left above Scrubber; hidden when NLE is expanded)
@@ -481,11 +549,14 @@ fun A2StudioScreen(
                 exit = fadeOut(),
                 modifier = Modifier
                     .align(Alignment.BottomStart)
-                    .offset(x = 14.dp, y = (-58).dp)
+                    .navigationBarsPadding()
+                    .offset(x = 14.dp, y = (-62).dp)
             ) {
                 A2MiniNavigator(
                     onResetZoom = {
-                        Toast.makeText(context, "Canvas Reset to 100% Fit", Toast.LENGTH_SHORT).show()
+                        resetViewportSignal++
+                        canvasRotationAngle = 0f
+                        viewModel.showStatus("Canvas Fit Reset (100%)")
                     },
                     onShare = {
                         isExportModalOpen = true
@@ -550,14 +621,21 @@ fun A2StudioScreen(
             exit = fadeOut(),
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .offset(y = 56.dp)
+                .statusBarsPadding()
+                .padding(top = 60.dp)
         ) {
             A2PdfCarouselShelf(
+                documentTitle = project.pdfTrack.documentTitle,
+                hasRealPdf = project.pdfTrack.pageIndices.isNotEmpty(),
                 currentPage = pdfCurrentPage,
-                totalPages = 48,
+                totalPages = project.pdfTrack.totalDocumentPages,
                 onPageChange = { pdfCurrentPage = it },
-                isShowOnStage = isPdfOnStage,
-                onToggleShowOnStage = { isPdfOnStage = it },
+                isShowOnStage = project.pdfTrack.isEnabled,
+                onToggleShowOnStage = { desired ->
+                    if (project.pdfTrack.isEnabled != desired) {
+                        viewModel.togglePdfTrack()
+                    }
+                },
                 onImportPdf = { pdfPickerLauncher.launch(arrayOf("application/pdf")) },
                 onExtractDiagramAsCel = {
                     viewModel.loadSamplePdfDocument()
@@ -602,9 +680,7 @@ fun A2StudioScreen(
                     onRemoveNode = { viewModel.deleteGraphNode(it) },
                     onAutoArrange = { viewModel.autoArrangeNodeGraph() },
                     onDone = { currentMode = A2StudioMode.DRAW },
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(top = 28.dp)
+                    modifier = Modifier.fillMaxSize()
                 )
             }
             A2StudioMode.VELOCITY -> {
@@ -612,9 +688,7 @@ fun A2StudioScreen(
                     curve = velocityCurveState.curve,
                     onUpdateCurve = { viewModel.updateVelocityCurve(it) },
                     onDone = { currentMode = A2StudioMode.DRAW },
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(top = 28.dp)
+                    modifier = Modifier.fillMaxSize()
                 )
             }
             A2StudioMode.GRADE -> {
@@ -622,9 +696,7 @@ fun A2StudioScreen(
                     state = colorGradingState,
                     onStateChange = { viewModel.updateColorGradingState(it) },
                     onDone = { currentMode = A2StudioMode.DRAW },
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(top = 28.dp)
+                    modifier = Modifier.fillMaxSize()
                 )
             }
             A2StudioMode.STAGE_3D -> {
@@ -657,9 +729,7 @@ fun A2StudioScreen(
                         viewModel.bakeMultiplaneParallaxToProject(pan, dolly)
                     },
                     onDone = { currentMode = A2StudioMode.DRAW },
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(top = 28.dp)
+                    modifier = Modifier.fillMaxSize()
                 )
             }
             A2StudioMode.DRAW -> { /* Rendered above */ }
@@ -781,23 +851,21 @@ fun A2StudioScreen(
                                 isExportingMp4 = false
                                 if (file != null && file.exists()) {
                                     Toast.makeText(context, "Exported MP4: ${file.name}", Toast.LENGTH_LONG).show()
-                                    try {
-                                        val contentUri = FileProvider.getUriForFile(
-                                            context,
-                                            "${context.packageName}.fileprovider",
-                                            file
-                                        )
-                                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                            type = "video/mp4"
-                                            putExtra(Intent.EXTRA_STREAM, contentUri)
-                                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                        }
-                                        context.startActivity(Intent.createChooser(shareIntent, "Share MP4 Animation"))
-                                    } catch (e: Exception) {
-                                        AppLogger.e("EXPORT_SHARE_ERROR", "Failed to share video", e)
-                                    }
+                                    shareExportedFile(file, "video/mp4", "Share MP4 Animation")
                                 } else {
                                     Toast.makeText(context, "Export failed", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        }
+                        ExportFormat.GIF -> {
+                            isExportingMp4 = true
+                            viewModel.exportGif(withBackground = incBg) { file ->
+                                isExportingMp4 = false
+                                if (file != null && file.exists()) {
+                                    Toast.makeText(context, "Exported GIF: ${file.name}", Toast.LENGTH_LONG).show()
+                                    shareExportedFile(file, "image/gif", "Share Animated GIF")
+                                } else {
+                                    Toast.makeText(context, "GIF Export failed", Toast.LENGTH_SHORT).show()
                                 }
                             }
                         }
@@ -805,23 +873,19 @@ fun A2StudioScreen(
                             viewModel.exportImage(ExportFormat.PNG) { file ->
                                 if (file != null && file.exists()) {
                                     Toast.makeText(context, "Exported PNG: ${file.name}", Toast.LENGTH_LONG).show()
-                                    try {
-                                        val contentUri = FileProvider.getUriForFile(
-                                            context,
-                                            "${context.packageName}.fileprovider",
-                                            file
-                                        )
-                                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                            type = "image/png"
-                                            putExtra(Intent.EXTRA_STREAM, contentUri)
-                                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                        }
-                                        context.startActivity(Intent.createChooser(shareIntent, "Share Frame PNG"))
-                                    } catch (e: Exception) {
-                                        AppLogger.e("EXPORT_SHARE_ERROR", "Failed to share PNG", e)
-                                    }
+                                    shareExportedFile(file, "image/png", "Share Frame PNG")
                                 } else {
                                     Toast.makeText(context, "PNG Export failed", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        }
+                        ExportFormat.SVG -> {
+                            viewModel.exportSvg(includeBackground = incBg) { file ->
+                                if (file != null && file.exists()) {
+                                    Toast.makeText(context, "Exported SVG: ${file.name}", Toast.LENGTH_LONG).show()
+                                    shareExportedFile(file, "image/svg+xml", "Share Vector SVG")
+                                } else {
+                                    Toast.makeText(context, "SVG Export failed", Toast.LENGTH_SHORT).show()
                                 }
                             }
                         }
@@ -829,28 +893,11 @@ fun A2StudioScreen(
                             viewModel.exportImage(ExportFormat.JPG) { file ->
                                 if (file != null && file.exists()) {
                                     Toast.makeText(context, "Exported JPG: ${file.name}", Toast.LENGTH_LONG).show()
-                                    try {
-                                        val contentUri = FileProvider.getUriForFile(
-                                            context,
-                                            "${context.packageName}.fileprovider",
-                                            file
-                                        )
-                                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                            type = "image/jpeg"
-                                            putExtra(Intent.EXTRA_STREAM, contentUri)
-                                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                        }
-                                        context.startActivity(Intent.createChooser(shareIntent, "Share Frame JPG"))
-                                    } catch (e: Exception) {
-                                        AppLogger.e("EXPORT_SHARE_ERROR", "Failed to share JPG", e)
-                                    }
+                                    shareExportedFile(file, "image/jpeg", "Share Frame JPG")
                                 } else {
                                     Toast.makeText(context, "JPG Export failed", Toast.LENGTH_SHORT).show()
                                 }
                             }
-                        }
-                        else -> {
-                            Toast.makeText(context, "Exported ${format.label} ($region, ${scale}%)", Toast.LENGTH_LONG).show()
                         }
                     }
                 },
@@ -940,6 +987,23 @@ fun A2StudioScreen(
         if (isLogsModalOpen) {
             A2LogsModal(
                 onDismissRequest = { isLogsModalOpen = false }
+            )
+        }
+
+        // 15. PROJECTS GALLERY & SAVE/LOAD MODAL
+        if (isGalleryOpen) {
+            GalleryDialog(
+                savedProjects = savedProjects,
+                onLoadProject = { projectId -> viewModel.loadProject(projectId) },
+                onNewProject = { presetLabel ->
+                    val preset = com.example.frameforge.model.CanvasResolutionPreset.values()
+                        .find { it.label == presetLabel }
+                        ?: com.example.frameforge.model.CanvasResolutionPreset.FULL_HD_1080
+                    viewModel.createNewProject("Studio Sequence", preset.width, preset.height, 12)
+                    isGalleryOpen = false
+                },
+                onSaveCurrentProject = { viewModel.saveCurrentProject() },
+                onClose = { isGalleryOpen = false }
             )
         }
     }

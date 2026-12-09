@@ -359,7 +359,8 @@ object DrawingEngine {
         videoTrack: VideoRotoscopingTrack? = null,
         colorGradingState: ColorGradingState? = null,
         context: Context? = null,
-        objectTracks: List<ObjectTransformTrack>? = null
+        objectTracks: List<ObjectTransformTrack>? = null,
+        fps: Int = 24
     ): Bitmap {
         val bmp = targetBitmap ?: Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
@@ -387,9 +388,10 @@ object DrawingEngine {
                 docHeight = height,
                 frameIndex = frameIndex,
                 totalFrames = totalFrames,
-                fps = 24,
+                fps = fps,
                 track = videoTrack,
-                context = context
+                context = context,
+                syncForExport = true
             )
         }
 
@@ -475,9 +477,10 @@ object DrawingEngine {
                 docHeight = height,
                 frameIndex = frameIndex,
                 totalFrames = totalFrames,
-                fps = 24,
+                fps = fps,
                 track = videoTrack,
-                context = context
+                context = context,
+                syncForExport = true
             )
         }
 
@@ -671,14 +674,16 @@ object DrawingEngine {
         val pixels = IntArray(w * h)
         bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
 
-        val queue = LinkedList<Int>()
-        queue.add(startX or (startY shl 16))
+        val queue = IntArray(w * h)
+        var head = 0
+        var tail = 0
+        queue[tail++] = startX or (startY shl 16)
 
         val visited = BooleanArray(w * h)
         visited[startY * w + startX] = true
 
-        while (!queue.isEmpty()) {
-            val p = queue.poll() ?: break
+        while (head < tail) {
+            val p = queue[head++]
             val x = p and 0xFFFF
             val y = p ushr 16
 
@@ -686,19 +691,19 @@ object DrawingEngine {
 
             if (x > 0 && !visited[y * w + (x - 1)] && colorMatch(pixels[y * w + (x - 1)], targetColor, tolerance)) {
                 visited[y * w + (x - 1)] = true
-                queue.add((x - 1) or (y shl 16))
+                queue[tail++] = (x - 1) or (y shl 16)
             }
             if (x < w - 1 && !visited[y * w + (x + 1)] && colorMatch(pixels[y * w + (x + 1)], targetColor, tolerance)) {
                 visited[y * w + (x + 1)] = true
-                queue.add((x + 1) or (y shl 16))
+                queue[tail++] = (x + 1) or (y shl 16)
             }
             if (y > 0 && !visited[(y - 1) * w + x] && colorMatch(pixels[(y - 1) * w + x], targetColor, tolerance)) {
                 visited[(y - 1) * w + x] = true
-                queue.add(x or ((y - 1) shl 16))
+                queue[tail++] = x or ((y - 1) shl 16)
             }
             if (y < h - 1 && !visited[(y + 1) * w + x] && colorMatch(pixels[(y + 1) * w + x], targetColor, tolerance)) {
                 visited[(y + 1) * w + x] = true
-                queue.add(x or ((y + 1) shl 16))
+                queue[tail++] = x or ((y + 1) shl 16)
             }
         }
 

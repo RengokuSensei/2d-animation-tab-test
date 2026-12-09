@@ -196,5 +196,10 @@ cp .env.example .env
 
 ---
 
-## 📄 License
-This project is open source and available under the **Apache 2.0 License**.
+## 📄 License & Attributions
+This project is free and open-source software licensed under the **GNU Affero General Public License v3.0 (AGPL-3.0)** — see [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE).
+
+Upstream open-source foundations tracked & integrated by subsystem:
+- **AbsentMotion** (`Apache-2.0`) — Based on AbsentMotion by the AbsentMotion authors (https://github.com/Comett1225/AbsentMotion)
+- **Klipp** (`GPL-3.0-only`, combined per GPLv3/AGPLv3 §13) — https://github.com/Flabbjaxaren/klipp
+- **Videomator** (`AGPL-3.0-only`) — https://git.naxod.com/luca/videomator

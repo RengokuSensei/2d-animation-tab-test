@@ -2,20 +2,27 @@ package com.example.frameforge.export
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.graphics.Paint
-import android.graphics.PorterDuff
-import android.graphics.PorterDuffXfermode
+import com.example.frameforge.model.A2VideoClip
 import com.example.frameforge.model.AnimationLayer
 import com.example.frameforge.model.AnimationProject
+import com.example.frameforge.model.AudioTrack
+import com.example.frameforge.model.BlendModeType
 import com.example.frameforge.model.Bone
 import com.example.frameforge.model.BoneKeyframe
 import com.example.frameforge.model.BonePose
 import com.example.frameforge.model.DrawingCel
 import com.example.frameforge.model.DrawingStroke
+import com.example.frameforge.model.EasingCurve
+import com.example.frameforge.model.ObjectTransformTrack
 import com.example.frameforge.model.SkeletonRig
 import com.example.frameforge.model.StrokePoint
 import com.example.frameforge.model.ToolType
+import com.example.frameforge.model.TransformKeyframe
+import com.example.frameforge.model.VideoPipTransform
+import com.example.frameforge.model.VideoRotoscopingTrack
+import com.example.frameforge.pdf.PdfDocumentTrack
+import com.example.frameforge.pdf.PdfImportMode
+import com.example.frameforge.pdf.PdfResolutionPreset
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -28,12 +35,12 @@ class ProjectStorage(private val context: Context) {
 
     fun listSavedProjects(): List<Pair<String, String>> {
         val files = projectsDir.listFiles { _, name -> name.endsWith(".ffproj") } ?: return emptyList()
-        return files.map { file ->
+        return files.sortedByDescending { it.lastModified() }.map { file ->
             val id = file.nameWithoutExtension
             val name = try {
                 val json = JSONObject(file.readText())
                 json.optString("name", "Untitled")
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 file.nameWithoutExtension
             }
             Pair(id, name)
@@ -42,10 +49,16 @@ class ProjectStorage(private val context: Context) {
 
     fun saveProject(project: AnimationProject): Boolean {
         return try {
-            val file = File(projectsDir, "${project.id}.ffproj")
+            val targetFile = File(projectsDir, "${project.id}.ffproj")
+            val tmpFile = File(projectsDir, "${project.id}.ffproj.tmp")
             val json = serializeProject(project)
-            file.writeText(json.toString())
-            true
+            tmpFile.writeText(json.toString())
+            if (targetFile.exists()) targetFile.delete()
+            tmpFile.renameTo(targetFile) || run {
+                targetFile.writeText(json.toString())
+                tmpFile.delete()
+                true
+            }
         } catch (e: Exception) {
             e.printStackTrace()
             false
@@ -71,16 +84,82 @@ class ProjectStorage(private val context: Context) {
 
     fun exportGif(frames: List<Bitmap>, fps: Int, loop: Boolean = true): File? {
         if (frames.isEmpty()) return null
+        return exportGifStreaming(
+            totalFrames = frames.size,
+            fps = fps,
+            loop = loop,
+            recycleAfterFrame = false
+        ) { index -> frames.getOrNull(index) }
+    }
+
+    fun exportGifStreaming(
+        totalFrames: Int,
+        fps: Int,
+        loop: Boolean = true,
+        recycleAfterFrame: Boolean = true,
+        frameProvider: (Int) -> Bitmap?
+    ): File? {
+        if (totalFrames <= 0) return null
         return try {
-            val first = frames[0]
             val encoder = GifEncoder()
-            encoder.start(first.width, first.height, fps, loop)
-            for (f in frames) {
-                encoder.addFrame(f)
+            var started = false
+            for (i in 0 until totalFrames) {
+                val bmp = frameProvider(i) ?: continue
+                if (!started) {
+                    encoder.start(bmp.width, bmp.height, fps, loop)
+                    started = true
+                }
+                encoder.addFrame(bmp)
+                if (recycleAfterFrame && !bmp.isRecycled) {
+                    bmp.recycle()
+                }
             }
+            if (!started) return null
             val gifBytes = encoder.finish()
             val outFile = File(exportDir, "animation_${System.currentTimeMillis()}.gif")
             FileOutputStream(outFile).use { it.write(gifBytes) }
+            outFile
+        } catch (e: Exception) {
+            e.printStackTrace()
+            null
+        }
+    }
+
+    fun exportFrameSvg(project: AnimationProject, frameIndex: Int, includeBg: Boolean = true): File? {
+        return try {
+            val outFile = File(exportDir, "frame_${frameIndex + 1}_${System.currentTimeMillis()}.svg")
+            val w = project.canvasWidth
+            val h = project.canvasHeight
+            val celsByLayer = project.cels.filter { it.frameIndex == frameIndex }.associateBy { it.layerId }
+
+            val svg = buildString {
+                appendLine("""<?xml version="1.0" encoding="UTF-8"?>""")
+                appendLine("""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 $w $h" width="$w" height="$h">""")
+                if (includeBg) {
+                    appendLine("""  <rect x="0" y="0" width="$w" height="$h" fill="#FFFFFF" />""")
+                }
+                project.layers.filter { it.isVisible }.forEach { layer ->
+                    val cel = celsByLayer[layer.id] ?: return@forEach
+                    appendLine("""  <g id="${layer.id}" opacity="${layer.opacity}">""")
+                    cel.strokes.forEach { stroke ->
+                        if (stroke.points.isEmpty() ||
+                            stroke.toolType == ToolType.ERASER ||
+                            stroke.toolType == ToolType.SOFT_ERASER
+                        ) return@forEach
+                        val hex = String.format("#%06X", stroke.colorArgb and 0xFFFFFF)
+                        val d = stroke.points.mapIndexed { idx, pt ->
+                            val cmd = if (idx == 0) "M" else "L"
+                            "$cmd${"%.2f".format(pt.x)} ${"%.2f".format(pt.y)}"
+                        }.joinToString(" ")
+                        appendLine(
+                            """    <path d="$d" fill="none" stroke="$hex" stroke-width="${stroke.size}" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="${stroke.opacity}" />"""
+                        )
+                    }
+                    appendLine("  </g>")
+                }
+                appendLine("</svg>")
+            }
+            outFile.writeText(svg)
             outFile
         } catch (e: Exception) {
             e.printStackTrace()
@@ -146,11 +225,8 @@ class ProjectStorage(private val context: Context) {
 
         try {
             resolver.openOutputStream(uri)?.use { out ->
-                file.inputStream().use { input ->
-                    input.copyTo(out)
-                }
+                file.inputStream().use { input -> input.copyTo(out) }
             }
-
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
                 values.clear()
                 values.put(android.provider.MediaStore.Video.Media.IS_PENDING, 0)
@@ -168,9 +244,7 @@ class ProjectStorage(private val context: Context) {
         val batchDir = File(exportDir, "seq_${System.currentTimeMillis()}").apply { mkdirs() }
         frames.forEachIndexed { index, bitmap ->
             val f = File(batchDir, "frame_%04d.png".format(index + 1))
-            FileOutputStream(f).use { out ->
-                bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
-            }
+            FileOutputStream(f).use { out -> bitmap.compress(Bitmap.CompressFormat.PNG, 100, out) }
             result.add(f)
         }
         return result
@@ -185,9 +259,7 @@ class ProjectStorage(private val context: Context) {
         for (index in 0 until totalFrames) {
             val bitmap = frameProvider(index) ?: continue
             val f = File(batchDir, "frame_%04d.png".format(index + 1))
-            FileOutputStream(f).use { out ->
-                bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
-            }
+            FileOutputStream(f).use { out -> bitmap.compress(Bitmap.CompressFormat.PNG, 100, out) }
             bitmap.recycle()
             result.add(f)
         }
@@ -197,9 +269,7 @@ class ProjectStorage(private val context: Context) {
     fun exportSingleFramePng(bitmap: Bitmap, filename: String = "frame_${System.currentTimeMillis()}.png"): File? {
         return try {
             val file = File(exportDir, filename)
-            FileOutputStream(file).use { out ->
-                bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
-            }
+            FileOutputStream(file).use { out -> bitmap.compress(Bitmap.CompressFormat.PNG, 100, out) }
             file
         } catch (e: Exception) {
             e.printStackTrace()
@@ -210,9 +280,7 @@ class ProjectStorage(private val context: Context) {
     fun exportSingleFrameJpg(bitmap: Bitmap, filename: String = "frame_${System.currentTimeMillis()}.jpg"): File? {
         return try {
             val file = File(exportDir, filename)
-            FileOutputStream(file).use { out ->
-                bitmap.compress(Bitmap.CompressFormat.JPEG, 92, out)
-            }
+            FileOutputStream(file).use { out -> bitmap.compress(Bitmap.CompressFormat.JPEG, 92, out) }
             file
         } catch (e: Exception) {
             e.printStackTrace()
@@ -230,16 +298,11 @@ class ProjectStorage(private val context: Context) {
                 put(android.provider.MediaStore.Images.Media.IS_PENDING, 1)
             }
         }
-
         val uri = resolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return null
-
         try {
             resolver.openOutputStream(uri)?.use { out ->
-                file.inputStream().use { input ->
-                    input.copyTo(out)
-                }
+                file.inputStream().use { input -> input.copyTo(out) }
             }
-
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
                 values.clear()
                 values.put(android.provider.MediaStore.Images.Media.IS_PENDING, 0)
@@ -252,10 +315,11 @@ class ProjectStorage(private val context: Context) {
         }
     }
 
-    // --- JSON Serialization ---
+    // --- COMPLETE JSON SERIALIZATION ---
 
-    private fun serializeProject(p: AnimationProject): JSONObject {
+    internal fun serializeProject(p: AnimationProject): JSONObject {
         val root = JSONObject()
+        root.put("schemaVersion", 2)
         root.put("id", p.id)
         root.put("name", p.name)
         root.put("width", p.canvasWidth)
@@ -265,7 +329,7 @@ class ProjectStorage(private val context: Context) {
         root.put("createdAt", p.createdAt)
         root.put("updatedAt", System.currentTimeMillis())
 
-        // Layers
+        // Layers (all 2.5D & blend properties preserved)
         val layersArr = JSONArray()
         p.layers.forEach { layer ->
             val lObj = JSONObject()
@@ -275,6 +339,16 @@ class ProjectStorage(private val context: Context) {
             lObj.put("isLocked", layer.isLocked)
             lObj.put("isAlphaLocked", layer.isAlphaLocked)
             lObj.put("opacity", layer.opacity.toDouble())
+            lObj.put("blendMode", layer.blendMode.name)
+            lObj.put("onionSkinEnabled", layer.onionSkinEnabled)
+            lObj.put("onionSkinPinned", layer.onionSkinPinned)
+            lObj.put("posZ", layer.posZ.toDouble())
+            lObj.put("rotX", layer.rotX.toDouble())
+            lObj.put("rotY", layer.rotY.toDouble())
+            lObj.put("autoScaleComp", layer.autoScaleComp)
+            lObj.put("offsetX", layer.offsetX.toDouble())
+            lObj.put("offsetY", layer.offsetY.toDouble())
+            lObj.put("scale", layer.scale.toDouble())
             layersArr.put(lObj)
         }
         root.put("layers", layersArr)
@@ -298,6 +372,7 @@ class ProjectStorage(private val context: Context) {
                 sObj.put("size", stroke.size.toDouble())
                 sObj.put("opacity", stroke.opacity.toDouble())
                 sObj.put("smoothing", stroke.smoothing.toDouble())
+                sObj.put("isSmudge", stroke.isSmudge)
 
                 val ptsArr = JSONArray()
                 stroke.points.forEach { pt ->
@@ -305,6 +380,7 @@ class ProjectStorage(private val context: Context) {
                     pObj.put("x", pt.x.toDouble())
                     pObj.put("y", pt.y.toDouble())
                     pObj.put("p", pt.pressure.toDouble())
+                    pObj.put("t", pt.tiltDeg.toDouble())
                     ptsArr.put(pObj)
                 }
                 sObj.put("points", ptsArr)
@@ -315,49 +391,137 @@ class ProjectStorage(private val context: Context) {
         }
         root.put("cels", celsArr)
 
-        // Skeleton
+        // Skeleton & Keyframes
         val rigObj = JSONObject()
         rigObj.put("id", p.boneRig.id)
         rigObj.put("rootId", p.boneRig.rootBoneId)
         rigObj.put("rootX", p.boneRig.rootBaseX.toDouble())
         rigObj.put("rootY", p.boneRig.rootBaseY.toDouble())
-
         val bonesArr = JSONArray()
         p.boneRig.bones.forEach { b ->
-            val bObj = JSONObject()
-            bObj.put("id", b.id)
-            bObj.put("name", b.name)
-            bObj.put("parentId", b.parentId ?: "")
-            bObj.put("length", b.length.toDouble())
-            bObj.put("angle", b.localAngleDeg.toDouble())
-            bObj.put("color", b.colorArgb)
-            bonesArr.put(bObj)
+            bonesArr.put(JSONObject().apply {
+                put("id", b.id)
+                put("name", b.name)
+                put("parentId", b.parentId ?: "")
+                put("length", b.length.toDouble())
+                put("angle", b.localAngleDeg.toDouble())
+                put("color", b.colorArgb)
+            })
         }
         rigObj.put("bones", bonesArr)
         root.put("boneRig", rigObj)
 
-        // Bone keyframes
         val kfArr = JSONArray()
         p.boneKeyframes.forEach { kf ->
-            val kObj = JSONObject()
-            kObj.put("frame", kf.frameIndex)
             val anglesObj = JSONObject()
             kf.pose.boneAnglesDeg.forEach { (k, v) -> anglesObj.put(k, v.toDouble()) }
-            kObj.put("angles", anglesObj)
-            kObj.put("rootX", kf.pose.rootX.toDouble())
-            kObj.put("rootY", kf.pose.rootY.toDouble())
-            kfArr.put(kObj)
+            kfArr.put(JSONObject().apply {
+                put("frame", kf.frameIndex)
+                put("angles", anglesObj)
+                put("rootX", kf.pose.rootX.toDouble())
+                put("rootY", kf.pose.rootY.toDouble())
+            })
         }
         root.put("boneKeyframes", kfArr)
+
+        // Video Track & Clips
+        val vTrackObj = JSONObject().apply {
+            put("isEnabled", p.videoTrack.isEnabled)
+            put("videoTitle", p.videoTrack.videoTitle)
+            put("opacity", p.videoTrack.opacity.toDouble())
+            put("isUnderlay", p.videoTrack.isUnderlay)
+            put("totalVideoFrames", p.videoTrack.totalVideoFrames)
+            put("frameOffset", p.videoTrack.frameOffset)
+            put("selectedClipId", p.videoTrack.selectedClipId ?: "")
+            put("pipTransform", JSONObject().apply {
+                put("x", p.videoTrack.pipTransform.x.toDouble())
+                put("y", p.videoTrack.pipTransform.y.toDouble())
+                put("width", p.videoTrack.pipTransform.width.toDouble())
+                put("height", p.videoTrack.pipTransform.height.toDouble())
+                put("rotation", p.videoTrack.pipTransform.rotation.toDouble())
+                put("isVisible", p.videoTrack.pipTransform.isVisible)
+                put("isUnderlayMode", p.videoTrack.pipTransform.isUnderlayMode)
+            })
+            val clipsArr = JSONArray()
+            p.videoTrack.clips.forEach { clip ->
+                clipsArr.put(JSONObject().apply {
+                    put("id", clip.id)
+                    put("title", clip.title)
+                    put("startPct", clip.startPct.toDouble())
+                    put("endPct", clip.endPct.toDouble())
+                    put("sourceStartMs", clip.sourceStartMs)
+                    put("sourceDurationMs", clip.sourceDurationMs)
+                    put("speed", clip.speed.toDouble())
+                    put("colorHex", clip.colorHex)
+                    put("isCustomVideo", clip.isCustomVideo)
+                    put("videoUri", clip.videoUri ?: "")
+                })
+            }
+            put("clips", clipsArr)
+        }
+        root.put("videoTrack", vTrackObj)
+
+        // Audio Track
+        root.put("audioTrack", JSONObject().apply {
+            put("isEnabled", p.audioTrack.isEnabled)
+            put("title", p.audioTrack.title)
+            put("durationSeconds", p.audioTrack.durationSeconds.toDouble())
+            put("volume", p.audioTrack.volume.toDouble())
+            put("isMuted", p.audioTrack.isMuted)
+        })
+
+        // PDF Track
+        root.put("pdfTrack", JSONObject().apply {
+            put("isEnabled", p.pdfTrack.isEnabled)
+            put("documentTitle", p.pdfTrack.documentTitle)
+            put("totalDocumentPages", p.pdfTrack.totalDocumentPages)
+            put("importMode", p.pdfTrack.importMode.name)
+            put("holdFramesPerPage", p.pdfTrack.holdFramesPerPage)
+            put("removeWhiteBackground", p.pdfTrack.removeWhiteBackground)
+            put("invertColors", p.pdfTrack.invertColors)
+            put("opacity", p.pdfTrack.opacity.toDouble())
+            put("isUnderlay", p.pdfTrack.isUnderlay)
+            put("isPaintDirectlyOnPdf", p.pdfTrack.isPaintDirectlyOnPdf)
+            put("stitchedScrollDurationFrames", p.pdfTrack.stitchedScrollDurationFrames)
+            put("resolutionPreset", p.pdfTrack.resolutionPreset.name)
+            put("cacheSessionId", p.pdfTrack.cacheSessionId)
+            val pagesArr = JSONArray()
+            p.pdfTrack.pageIndices.forEach { pagesArr.put(it) }
+            put("pageIndices", pagesArr)
+        })
+
+        // Object Keyframe Tracks
+        val objArr = JSONArray()
+        p.objectTracks.forEach { track ->
+            val trackKfs = JSONArray()
+            track.keyframes.forEach { k ->
+                trackKfs.put(JSONObject().apply {
+                    put("frameIndex", k.frameIndex)
+                    put("tx", k.translationX.toDouble())
+                    put("ty", k.translationY.toDouble())
+                    put("rot", k.rotationDeg.toDouble())
+                    put("sx", k.scaleX.toDouble())
+                    put("sy", k.scaleY.toDouble())
+                    put("opacity", k.opacity.toDouble())
+                    put("easing", k.easing.name)
+                })
+            }
+            objArr.put(JSONObject().apply {
+                put("objectId", track.objectId)
+                put("objectName", track.objectName)
+                put("keyframes", trackKfs)
+            })
+        }
+        root.put("objectTracks", objArr)
 
         return root
     }
 
-    private fun deserializeProject(json: JSONObject): AnimationProject {
+    internal fun deserializeProject(json: JSONObject): AnimationProject {
         val id = json.getString("id")
         val name = json.optString("name", "Untitled")
-        val width = json.optInt("width", 1280)
-        val height = json.optInt("height", 720)
+        val width = json.optInt("width", 1920)
+        val height = json.optInt("height", 1080)
         val fps = json.optInt("fps", 24)
         val totalFrames = json.optInt("totalFrames", 24)
         val createdAt = json.optLong("createdAt", System.currentTimeMillis())
@@ -367,6 +531,8 @@ class ProjectStorage(private val context: Context) {
         if (layersArr != null) {
             for (i in 0 until layersArr.length()) {
                 val l = layersArr.getJSONObject(i)
+                val blendName = l.optString("blendMode", BlendModeType.NORMAL.name)
+                val blend = try { BlendModeType.valueOf(blendName) } catch (_: Exception) { BlendModeType.NORMAL }
                 layers.add(
                     AnimationLayer(
                         id = l.getString("id"),
@@ -374,7 +540,17 @@ class ProjectStorage(private val context: Context) {
                         isVisible = l.optBoolean("isVisible", true),
                         isLocked = l.optBoolean("isLocked", false),
                         isAlphaLocked = l.optBoolean("isAlphaLocked", false),
-                        opacity = l.optDouble("opacity", 1.0).toFloat()
+                        opacity = l.optDouble("opacity", 1.0).toFloat(),
+                        blendMode = blend,
+                        onionSkinEnabled = l.optBoolean("onionSkinEnabled", true),
+                        posZ = l.optDouble("posZ", 0.0).toFloat(),
+                        rotX = l.optDouble("rotX", 0.0).toFloat(),
+                        rotY = l.optDouble("rotY", 0.0).toFloat(),
+                        autoScaleComp = l.optBoolean("autoScaleComp", true),
+                        onionSkinPinned = l.optBoolean("onionSkinPinned", false),
+                        offsetX = l.optDouble("offsetX", 0.0).toFloat(),
+                        offsetY = l.optDouble("offsetY", 0.0).toFloat(),
+                        scale = l.optDouble("scale", 1.0).toFloat()
                     )
                 )
             }
@@ -391,8 +567,7 @@ class ProjectStorage(private val context: Context) {
                     for (j in 0 until sArr.length()) {
                         val s = sArr.getJSONObject(j)
                         val toolName = s.optString("tool", "PEN")
-                        val tool = try { ToolType.valueOf(toolName) } catch (e: Exception) { ToolType.PEN }
-
+                        val tool = try { ToolType.valueOf(toolName) } catch (_: Exception) { ToolType.PEN }
                         val pts = mutableListOf<StrokePoint>()
                         val pArr = s.optJSONArray("points")
                         if (pArr != null) {
@@ -402,12 +577,12 @@ class ProjectStorage(private val context: Context) {
                                     StrokePoint(
                                         x = p.getDouble("x").toFloat(),
                                         y = p.getDouble("y").toFloat(),
-                                        pressure = p.optDouble("p", 1.0).toFloat()
+                                        pressure = p.optDouble("p", 1.0).toFloat(),
+                                        tiltDeg = p.optDouble("t", 0.0).toFloat()
                                     )
                                 )
                             }
                         }
-
                         strokes.add(
                             DrawingStroke(
                                 id = s.optString("id", java.util.UUID.randomUUID().toString()),
@@ -416,12 +591,12 @@ class ProjectStorage(private val context: Context) {
                                 toolType = tool,
                                 size = s.getDouble("size").toFloat(),
                                 opacity = s.optDouble("opacity", 1.0).toFloat(),
-                                smoothing = s.optDouble("smoothing", 0.5).toFloat()
+                                smoothing = s.optDouble("smoothing", 0.5).toFloat(),
+                                isSmudge = s.optBoolean("isSmudge", false)
                             )
                         )
                     }
                 }
-
                 cels.add(
                     DrawingCel(
                         id = c.getString("id"),
@@ -435,7 +610,6 @@ class ProjectStorage(private val context: Context) {
             }
         }
 
-        // Rig
         val rig = if (json.has("boneRig")) {
             val rObj = json.getJSONObject("boneRig")
             val bones = mutableListOf<Bone>()
@@ -495,6 +669,133 @@ class ProjectStorage(private val context: Context) {
             }
         }
 
+        val videoTrack = json.optJSONObject("videoTrack")?.let { vObj ->
+            val pipObj = vObj.optJSONObject("pipTransform")
+            val pip = if (pipObj != null) {
+                VideoPipTransform(
+                    x = pipObj.optDouble("x", 36.0).toFloat(),
+                    y = pipObj.optDouble("y", 36.0).toFloat(),
+                    width = pipObj.optDouble("width", 380.0).toFloat(),
+                    height = pipObj.optDouble("height", 214.0).toFloat(),
+                    rotation = pipObj.optDouble("rotation", 0.0).toFloat(),
+                    isVisible = pipObj.optBoolean("isVisible", true),
+                    isUnderlayMode = pipObj.optBoolean("isUnderlayMode", false)
+                )
+            } else VideoPipTransform()
+
+            val clips = mutableListOf<A2VideoClip>()
+            val clipsArr = vObj.optJSONArray("clips")
+            if (clipsArr != null) {
+                for (i in 0 until clipsArr.length()) {
+                    val cObj = clipsArr.getJSONObject(i)
+                    val uri = cObj.optString("videoUri", "")
+                    clips.add(
+                        A2VideoClip(
+                            id = cObj.optString("id", java.util.UUID.randomUUID().toString()),
+                            title = cObj.optString("title", "video_clip.mp4"),
+                            startPct = cObj.optDouble("startPct", 0.0).toFloat(),
+                            endPct = cObj.optDouble("endPct", 100.0).toFloat(),
+                            sourceStartMs = cObj.optLong("sourceStartMs", 0L),
+                            sourceDurationMs = cObj.optLong("sourceDurationMs", 0L),
+                            speed = cObj.optDouble("speed", 1.0).toFloat(),
+                            colorHex = cObj.optLong("colorHex", 0xFF0EA5E9),
+                            isCustomVideo = cObj.optBoolean("isCustomVideo", false),
+                            videoUri = uri.ifEmpty { null }
+                        )
+                    )
+                }
+            }
+            val selId = vObj.optString("selectedClipId", "")
+            VideoRotoscopingTrack(
+                isEnabled = vObj.optBoolean("isEnabled", false),
+                videoTitle = vObj.optString("videoTitle", "Video Reference Track"),
+                opacity = vObj.optDouble("opacity", 0.85).toFloat(),
+                isUnderlay = vObj.optBoolean("isUnderlay", true),
+                totalVideoFrames = vObj.optInt("totalVideoFrames", 48),
+                frameOffset = vObj.optInt("frameOffset", 0),
+                clips = clips,
+                selectedClipId = selId.ifEmpty { null },
+                pipTransform = pip
+            )
+        } ?: VideoRotoscopingTrack()
+
+        val audioTrack = json.optJSONObject("audioTrack")?.let { aObj ->
+            AudioTrack(
+                isEnabled = aObj.optBoolean("isEnabled", false),
+                title = aObj.optString("title", "Audio Track"),
+                durationSeconds = aObj.optDouble("durationSeconds", 12.0).toFloat(),
+                volume = aObj.optDouble("volume", 0.85).toFloat(),
+                isMuted = aObj.optBoolean("isMuted", false),
+                waveformPeaks = emptyList()
+            )
+        } ?: AudioTrack(isEnabled = false, waveformPeaks = emptyList())
+
+        val pdfTrack = json.optJSONObject("pdfTrack")?.let { pObj ->
+            val modeName = pObj.optString("importMode", PdfImportMode.SEQUENTIAL_CELS.name)
+            val mode = try { PdfImportMode.valueOf(modeName) } catch (_: Exception) { PdfImportMode.SEQUENTIAL_CELS }
+            val presetName = pObj.optString("resolutionPreset", PdfResolutionPreset.STANDARD_1080P.name)
+            val preset = try { PdfResolutionPreset.valueOf(presetName) } catch (_: Exception) { PdfResolutionPreset.STANDARD_1080P }
+            val pages = mutableListOf<Int>()
+            val pagesArr = pObj.optJSONArray("pageIndices")
+            if (pagesArr != null) {
+                for (i in 0 until pagesArr.length()) {
+                    pages.add(pagesArr.getInt(i))
+                }
+            }
+            PdfDocumentTrack(
+                isEnabled = pObj.optBoolean("isEnabled", false),
+                documentTitle = pObj.optString("documentTitle", ""),
+                totalDocumentPages = pObj.optInt("totalDocumentPages", 0),
+                importMode = mode,
+                pageIndices = pages,
+                holdFramesPerPage = pObj.optInt("holdFramesPerPage", 24),
+                removeWhiteBackground = pObj.optBoolean("removeWhiteBackground", false),
+                invertColors = pObj.optBoolean("invertColors", false),
+                opacity = pObj.optDouble("opacity", 1.0).toFloat(),
+                isUnderlay = pObj.optBoolean("isUnderlay", true),
+                isPaintDirectlyOnPdf = pObj.optBoolean("isPaintDirectlyOnPdf", false),
+                stitchedScrollDurationFrames = pObj.optInt("stitchedScrollDurationFrames", 96),
+                resolutionPreset = preset,
+                cacheSessionId = pObj.optString("cacheSessionId", java.util.UUID.randomUUID().toString())
+            )
+        } ?: PdfDocumentTrack()
+
+        val objectTracks = mutableListOf<ObjectTransformTrack>()
+        val objArr = json.optJSONArray("objectTracks")
+        if (objArr != null) {
+            for (i in 0 until objArr.length()) {
+                val o = objArr.getJSONObject(i)
+                val kfs = mutableListOf<TransformKeyframe>()
+                val kArr = o.optJSONArray("keyframes")
+                if (kArr != null) {
+                    for (j in 0 until kArr.length()) {
+                        val k = kArr.getJSONObject(j)
+                        val easingName = k.optString("easing", EasingCurve.EASE_IN_OUT.name)
+                        val easing = try { EasingCurve.valueOf(easingName) } catch (_: Exception) { EasingCurve.EASE_IN_OUT }
+                        kfs.add(
+                            TransformKeyframe(
+                                frameIndex = k.getInt("frameIndex"),
+                                translationX = k.optDouble("tx", 0.0).toFloat(),
+                                translationY = k.optDouble("ty", 0.0).toFloat(),
+                                rotationDeg = k.optDouble("rot", 0.0).toFloat(),
+                                scaleX = k.optDouble("sx", 1.0).toFloat(),
+                                scaleY = k.optDouble("sy", 1.0).toFloat(),
+                                opacity = k.optDouble("opacity", 1.0).toFloat(),
+                                easing = easing
+                            )
+                        )
+                    }
+                }
+                objectTracks.add(
+                    ObjectTransformTrack(
+                        objectId = o.getString("objectId"),
+                        objectName = o.optString("objectName", ""),
+                        keyframes = kfs
+                    )
+                )
+            }
+        }
+
         return AnimationProject(
             id = id,
             name = name,
@@ -506,6 +807,10 @@ class ProjectStorage(private val context: Context) {
             cels = cels,
             boneRig = rig,
             boneKeyframes = boneKeyframes,
+            videoTrack = videoTrack,
+            audioTrack = audioTrack,
+            pdfTrack = pdfTrack,
+            objectTracks = objectTracks,
             createdAt = createdAt,
             updatedAt = System.currentTimeMillis()
         )

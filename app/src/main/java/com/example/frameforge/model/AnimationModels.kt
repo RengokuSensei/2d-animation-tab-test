@@ -77,9 +77,11 @@ data class ObjectTransformTrack(
 
 data class A2VideoClip(
     val id: String = java.util.UUID.randomUUID().toString(),
-    val title: String = "docu_cut_1.mp4",
+    val title: String = "video_clip.mp4",
     val startPct: Float = 0f,
-    val endPct: Float = 45f,
+    val endPct: Float = 100f,
+    val sourceStartMs: Long = 0L,
+    val sourceDurationMs: Long = 0L,
     val speed: Float = 1.0f,
     val colorHex: Long = 0xFF0EA5E9,
     val isCustomVideo: Boolean = false,
@@ -93,21 +95,19 @@ data class VideoPipTransform(
     val height: Float = 214f,
     val rotation: Float = 0f,
     val isVisible: Boolean = true,
-    val isUnderlayMode: Boolean = false // If true, renders full canvas background underlay
+    // TODO: replace global default with per-clip NLE track/layer Z-order strip
+    val isUnderlayMode: Boolean = true // Default to underlay behind 2D cel strokes for tracing/rotoscoping
 )
 
 data class VideoRotoscopingTrack(
-    val isEnabled: Boolean = true,
-    val videoTitle: String = "B-Roll Reference Track",
+    val isEnabled: Boolean = false,
+    val videoTitle: String = "Video Reference Track",
     val opacity: Float = 0.85f,
-    val isUnderlay: Boolean = false, // Rendered beneath sketch layers for tracing
+    val isUnderlay: Boolean = true, // Rendered beneath sketch layers for tracing
     val totalVideoFrames: Int = 48,
     val frameOffset: Int = 0,
-    val clips: List<A2VideoClip> = listOf(
-        A2VideoClip(id = "vclip-1", title = "cosmic_nebula_broll.mp4", startPct = 0f, endPct = 45f, speed = 1.0f, colorHex = 0xFF3B82F6),
-        A2VideoClip(id = "vclip-2", title = "sun_core_cross_section.mp4", startPct = 50f, endPct = 100f, speed = 1.0f, colorHex = 0xFFEC4899)
-    ),
-    val selectedClipId: String? = "vclip-1",
+    val clips: List<A2VideoClip> = emptyList(),
+    val selectedClipId: String? = null,
     val pipTransform: VideoPipTransform = VideoPipTransform()
 )
 
@@ -153,7 +153,7 @@ data class AnimationProject(
     val fps: Int = 24,
     val totalFrames: Int = 24,
     val layers: List<AnimationLayer> = listOf(
-        AnimationLayer(id = "layer_sketch", name = "Rough Sketch", opacity = 0.7f),
+        AnimationLayer(id = "layer_sketch", name = "Rough Sketch", opacity = 1.0f),
         AnimationLayer(id = "layer_ink", name = "Line Art"),
         AnimationLayer(id = "layer_color", name = "Colors")
     ),
@@ -161,12 +161,9 @@ data class AnimationProject(
     val boneRig: SkeletonRig = SkeletonRig.createDefaultBiped(),
     val boneKeyframes: List<BoneKeyframe> = emptyList(),
     val videoTrack: VideoRotoscopingTrack = VideoRotoscopingTrack(),
-    val audioTrack: AudioTrack = AudioTrack(),
+    val audioTrack: AudioTrack = AudioTrack(isEnabled = false, waveformPeaks = emptyList()),
     val pdfTrack: com.example.frameforge.pdf.PdfDocumentTrack = com.example.frameforge.pdf.PdfDocumentTrack(),
-    val objectTracks: List<ObjectTransformTrack> = listOf(
-        ObjectTransformTrack("layer_sketch", "Rough Sketch Track"),
-        ObjectTransformTrack("layer_ink", "Line Art Track")
-    ),
+    val objectTracks: List<ObjectTransformTrack> = emptyList(),
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
 )

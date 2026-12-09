@@ -47,6 +47,8 @@ data class PdfRefCard(
 
 @Composable
 fun A2PdfCarouselShelf(
+    documentTitle: String = "",
+    hasRealPdf: Boolean = false,
     currentPage: Int,
     totalPages: Int,
     onPageChange: (Int) -> Unit,
@@ -57,14 +59,19 @@ fun A2PdfCarouselShelf(
     onClose: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val catalog = remember {
-        listOf(
-            PdfRefCard(12, "Orbital Kinematics", "v(t) = v₀ + ∫ a(t) dt", "Fig 12.1 · Parabolic Trajectory"),
-            PdfRefCard(13, "Wave Harmonics", "Ψ(x,t) = A·sin(kx - ωt)", "Fig 13.4 · Phase Envelope"),
-            PdfRefCard(14, "Optics & Prism Split", "n₁·sin(θ₁) = n₂·sin(θ₂)", "Fig 14.2 · Refractive Curve"),
-            PdfRefCard(15, "Cellular Mitosis", "ΔG = ΔH - TΔS < 0", "Fig 15.8 · Spindle Fiber Tension"),
-            PdfRefCard(16, "Architectural Truss", "ΣF_x = 0, ΣF_y = 0", "Fig 16.3 · Cantilever Vectors")
-        )
+    val catalog = remember(hasRealPdf, totalPages, documentTitle) {
+        if (hasRealPdf && totalPages > 0) {
+            (1..totalPages.coerceAtMost(24)).map { p ->
+                PdfRefCard(
+                    pageNum = p,
+                    title = documentTitle.ifBlank { "PDF Document" },
+                    formula = "Page $p of $totalPages",
+                    note = "Tap to jump"
+                )
+            }
+        } else {
+            emptyList()
+        }
     }
 
     GlassPill(
@@ -96,13 +103,15 @@ fun A2PdfCarouselShelf(
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
-                        text = "PDF & Reference Deck",
+                        text = if (hasRealPdf && documentTitle.isNotBlank()) documentTitle else "PDF Study & Diagram Deck",
                         color = Color.White,
                         fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
                     )
 
-                    // Stepper: ◀ Page 12 / 48 ▶
+                    if (totalPages > 0) {
+                    // Stepper: ◀ Page X / Y ▶
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
@@ -141,6 +150,14 @@ fun A2PdfCarouselShelf(
                                 modifier = Modifier.size(14.dp)
                             )
                         }
+                    }
+                    } else {
+                        Text(
+                            text = "No PDF loaded",
+                            color = A2Theme.TextMuted,
+                            fontSize = 10.sp,
+                            fontFamily = FontFamily.Monospace
+                        )
                     }
                 }
 
@@ -186,7 +203,7 @@ fun A2PdfCarouselShelf(
                         )
                     }
 
-                    // Extract Diagram as Cel
+                    // Extract Diagram / Sample PDF
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
@@ -195,7 +212,7 @@ fun A2PdfCarouselShelf(
                             .padding(horizontal = 8.dp, vertical = 4.dp)
                     ) {
                         Text(
-                            text = "Extract as Cel",
+                            text = "Sample Storyboard",
                             color = A2Theme.Ink950,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold
@@ -216,58 +233,78 @@ fun A2PdfCarouselShelf(
                 }
             }
 
-            // Horizontal Preview Cards
-            LazyRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                items(catalog) { item ->
-                    val isSel = (item.pageNum == currentPage)
-                    Column(
-                        modifier = Modifier
-                            .width(180.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(if (isSel) A2Theme.Amber.copy(alpha = 0.15f) else A2Theme.Ink850)
-                            .border(
-                                1.dp,
-                                if (isSel) A2Theme.Amber else A2Theme.GlassBorder,
-                                RoundedCornerShape(12.dp)
-                            )
-                            .clickable { onPageChange(item.pageNum) }
-                            .padding(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(3.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
+            // Horizontal Preview Cards (empty state when no real PDF loaded)
+            if (catalog.isEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(A2Theme.Ink850)
+                        .border(1.dp, A2Theme.GlassBorder, RoundedCornerShape(12.dp))
+                        .clickable { onImportPdf() }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "No PDF loaded yet — tap Import PDF to attach pages or slides, or use Sample Storyboard.",
+                        color = A2Theme.TextSecondary,
+                        fontSize = 10.sp
+                    )
+                }
+            } else {
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(catalog) { item ->
+                        val isSel = (item.pageNum == currentPage)
+                        Column(
+                            modifier = Modifier
+                                .width(180.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (isSel) A2Theme.Amber.copy(alpha = 0.15f) else A2Theme.Ink850)
+                                .border(
+                                    1.dp,
+                                    if (isSel) A2Theme.Amber else A2Theme.GlassBorder,
+                                    RoundedCornerShape(12.dp)
+                                )
+                                .clickable { onPageChange(item.pageNum) }
+                                .padding(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "Page ${item.pageNum}",
+                                    color = if (isSel) A2Theme.Amber else A2Theme.TextSecondary,
+                                    fontSize = 9.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = item.title,
+                                    color = Color.White,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1
+                                )
+                            }
                             Text(
-                                text = "Page ${item.pageNum}",
-                                color = if (isSel) A2Theme.Amber else A2Theme.TextSecondary,
+                                text = item.formula,
+                                color = A2Theme.Accent,
                                 fontSize = 9.sp,
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.Bold
+                                fontFamily = FontFamily.Monospace
                             )
                             Text(
-                                text = item.title,
-                                color = Color.White,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
+                                text = item.note,
+                                color = A2Theme.TextMuted,
+                                fontSize = 8.sp,
                                 maxLines = 1
                             )
                         }
-                        Text(
-                            text = item.formula,
-                            color = A2Theme.Accent,
-                            fontSize = 9.sp,
-                            fontFamily = FontFamily.Monospace
-                        )
-                        Text(
-                            text = item.note,
-                            color = A2Theme.TextMuted,
-                            fontSize = 8.sp,
-                            maxLines = 1
-                        )
                     }
                 }
             }

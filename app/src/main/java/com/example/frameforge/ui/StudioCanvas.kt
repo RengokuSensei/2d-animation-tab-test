@@ -37,8 +37,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -52,7 +55,11 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.pointerInteropFilter
 import androidx.compose.ui.platform.LocalDensity
@@ -62,6 +69,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.frameforge.engine.DrawingEngine
 import com.example.frameforge.engine.RotoscopingEngine
+import com.example.frameforge.engine.StylusPalmFilter
+import com.example.frameforge.engine.VideoFrameCache
 import com.example.frameforge.model.AdjustmentState
 import com.example.frameforge.model.AdjustmentType
 import com.example.frameforge.model.AnimationProject
@@ -116,6 +125,9 @@ fun StudioCanvas(
     photoFlipH: Boolean = false,
     photoFlipV: Boolean = false,
     isReferenceCompanionOpen: Boolean = false,
+    rotationAngle: Float = 0f,
+    resetViewportSignal: Int = 0,
+    onResetRotation: () -> Unit = {},
     onStartStroke: (Float, Float, Float) -> Unit,
     onUpdateStroke: (Float, Float, Float) -> Unit,
     onUpdateStrokeBatch: (List<com.example.frameforge.model.StrokePoint>) -> Unit = { pts -> for (p in pts) onUpdateStroke(p.x, p.y, p.pressure) },
@@ -144,6 +156,8 @@ fun StudioCanvas(
 
     var isTransforming by remember { mutableStateOf(false) }
     var isStylusStrokeInProgress by remember { mutableStateOf(false) }
+    var isStylusHovering by remember { mutableStateOf(false) }
+    var lastStylusHoverMs by remember { mutableLongStateOf(0L) }
     var isDraggingLightGizmo by remember { mutableStateOf(false) }
 
     fun mapPressure(raw: Float): Float {
@@ -168,6 +182,15 @@ fun StudioCanvas(
     var isFingerPanningActive by remember { mutableStateOf(false) }
 
     val context = LocalContext.current
+    val videoDecodeRevision by VideoFrameCache.decodeRevision.collectAsState()
+
+    LaunchedEffect(resetViewportSignal) {
+        if (resetViewportSignal > 0) {
+            scale = 1.0f
+            offsetX = 0f
+            offsetY = 0f
+        }
+    }
 
     BoxWithConstraints(
         modifier = modifier
@@ -183,50 +206,77 @@ fun StudioCanvas(
         fun screenToDoc(screenX: Float, screenY: Float): Offset {
             val cx = containerWidthPx / 2f + offsetX
             val cy = containerHeightPx / 2f + offsetY
-            val docX = (screenX - cx) / scale + project.canvasWidth / 2f
-            val docY = (screenY - cy) / scale + project.canvasHeight / 2f
+            val dx = screenX - cx
+            val dy = screenY - cy
+            val rad = Math.toRadians(-rotationAngle.toDouble())
+            val rx = (dx * cos(rad) - dy * sin(rad)).toFloat()
+            val ry = (dx * sin(rad) + dy * cos(rad)).toFloat()
+            val docX = rx / scale + project.canvasWidth / 2f
+            val docY = ry / scale + project.canvasHeight / 2f
             return Offset(docX, docY)
         }
 
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInteropFilter { motionEvent ->
-                    val toolType = motionEvent.getToolType(0)
-                    val isStylus = toolType == MotionEvent.TOOL_TYPE_STYLUS || toolType == MotionEvent.TOOL_TYPE_ERASER
-                    val isLargeContact = motionEvent.touchMajor > 200f // Real palm resting on glass
-
-                    val isFingerBlocked = !isStylus && (fingerTouchMode == FingerTouchMode.IGNORE)
-                    val isFingerPan = !isStylus && (fingerTouchMode == FingerTouchMode.PAN)
-
-                    // Smart Palm Rejection:
-                    // 1. If STYLUS_ONLY, reject all non-stylus touches completely from drawing.
-                    // 2. If AUTOMATIC, reject if large palm contact or if a stylus stroke is already in progress,
-                    //    or if multiple fingers are touching.
-                    // 3. If FINGER_AND_STYLUS, both finger and pen draw cleanly out-of-the-box.
-                    val reject = when (palmRejectionMode) {
-                        PalmRejectionMode.STYLUS_ONLY -> !isStylus
-                        PalmRejectionMode.AUTOMATIC -> (!isStylus && (isLargeContact || isStylusStrokeInProgress || isFingerBlocked || motionEvent.pointerCount > 1))
-                        PalmRejectionMode.FINGER_AND_STYLUS -> (!isStylus && (isLargeContact || isFingerBlocked || motionEvent.pointerCount > 1))
+                .pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            val stylusPresent = event.changes.any {
+                                it.type == PointerType.Stylus || it.type == PointerType.Eraser
+                            }
+                            if (stylusPresent) {
+                                lastStylusHoverMs = System.currentTimeMillis()
+                                isStylusHovering = event.type != PointerEventType.Exit
+                            }
+                        }
                     }
+                }
+                .pointerInteropFilter { motionEvent ->
+                    val sinceHoverMs = if (lastStylusHoverMs > 0L) {
+                        System.currentTimeMillis() - lastStylusHoverMs
+                    } else {
+                        Long.MAX_VALUE
+                    }
+                    val decision = StylusPalmFilter.evaluateMotionEvent(
+                        motionEvent = motionEvent,
+                        palmRejectionMode = palmRejectionMode,
+                        fingerTouchMode = fingerTouchMode,
+                        isStylusStrokeInProgress = isStylusStrokeInProgress,
+                        isStylusHovering = isStylusHovering,
+                        millisSinceLastStylusHover = sinceHoverMs
+                    )
+                    val activeIdx = decision.activePointerIndex
+                        .coerceIn(0, (motionEvent.pointerCount - 1).coerceAtLeast(0))
+                    val isStylus = decision.isStylus
+                    val reject = decision.shouldRejectDraw
+                    val activeX = motionEvent.getX(activeIdx)
+                    val activeY = motionEvent.getY(activeIdx)
+                    val activePressure = motionEvent.getPressure(activeIdx)
+
+                    val isFingerPan = !isStylus &&
+                        !decision.isStylusNearby &&
+                        !decision.hasAnyPalmContact &&
+                        (fingerTouchMode == FingerTouchMode.PAN)
 
                     // Single-Finger Pan Mode
                     if (isFingerPan && motionEvent.pointerCount == 1) {
                         when (motionEvent.actionMasked) {
                             MotionEvent.ACTION_DOWN -> {
                                 isFingerPanningActive = true
-                                prevPanFingerX = motionEvent.x
-                                prevPanFingerY = motionEvent.y
+                                prevPanFingerX = activeX
+                                prevPanFingerY = activeY
                                 return@pointerInteropFilter true
                             }
                             MotionEvent.ACTION_MOVE -> {
                                 if (isFingerPanningActive && !isCanvasLocked) {
-                                    val dx = motionEvent.x - prevPanFingerX
-                                    val dy = motionEvent.y - prevPanFingerY
+                                    val dx = activeX - prevPanFingerX
+                                    val dy = activeY - prevPanFingerY
                                     offsetX += dx
                                     offsetY += dy
-                                    prevPanFingerX = motionEvent.x
-                                    prevPanFingerY = motionEvent.y
+                                    prevPanFingerX = activeX
+                                    prevPanFingerY = activeY
                                 }
                                 return@pointerInteropFilter true
                             }
@@ -237,8 +287,8 @@ fun StudioCanvas(
                         }
                     }
 
-                    // Two-Finger Pinch-Zoom & Pan Navigation
-                    if (motionEvent.pointerCount >= 2) {
+                    // Two-Finger Pinch-Zoom & Pan Navigation (blocked while stylus/palm is active)
+                    if (decision.allowTwoFingerPinch) {
                         val p0x = motionEvent.getX(0)
                         val p0y = motionEvent.getY(0)
                         val p1x = motionEvent.getX(1)
@@ -282,17 +332,23 @@ fun StudioCanvas(
                     // If adjustment mode is active, dragging left/right adjusts intensity dynamically
                     if (adjustmentState.activeType != AdjustmentType.NONE) {
                         if (motionEvent.actionMasked == MotionEvent.ACTION_MOVE || motionEvent.actionMasked == MotionEvent.ACTION_DOWN) {
-                            val ratio = (motionEvent.x / (containerWidthPx.coerceAtLeast(1f))).coerceIn(0.01f, 1.0f)
+                            val ratio = (activeX / (containerWidthPx.coerceAtLeast(1f))).coerceIn(0.01f, 1.0f)
                             onUpdateAdjustmentIntensity(ratio)
                         }
                         return@pointerInteropFilter true
                     }
 
+                    val actionPtrTool = motionEvent.getToolType(
+                        motionEvent.actionIndex.coerceIn(0, (motionEvent.pointerCount - 1).coerceAtLeast(0))
+                    )
                     when (motionEvent.actionMasked) {
-                        MotionEvent.ACTION_DOWN -> {
-                            if (motionEvent.pointerCount == 1 && !reject) {
+                        MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                            val canStartStroke = !reject && (motionEvent.pointerCount == 1 || isStylus)
+                            val isNewStylusDown = motionEvent.actionMasked == MotionEvent.ACTION_DOWN ||
+                                (StylusPalmFilter.isStylusToolType(actionPtrTool) && !isStylusStrokeInProgress)
+                            if (canStartStroke && isNewStylusDown) {
                                 isTransforming = false
-                                val docPt = screenToDoc(motionEvent.x, motionEvent.y)
+                                val docPt = screenToDoc(activeX, activeY)
 
                                 // Check interactive Light Source Sun Gizmo touch
                                 if (cinematicVfxConfig.lightGizmo.isEnabled) {
@@ -306,7 +362,7 @@ fun StudioCanvas(
                                 }
 
                                 if (isStylus) isStylusStrokeInProgress = true
-                                val pressure = mapPressure(motionEvent.pressure)
+                                val pressure = mapPressure(activePressure)
 
                                 if (currentTool == ToolType.BONE_RIG) {
                                     val tappedBone = findBoneNear(docPt.x, docPt.y, boneTransforms, 40f / scale)
@@ -322,7 +378,7 @@ fun StudioCanvas(
                             true
                         }
                         MotionEvent.ACTION_MOVE -> {
-                            val docPt = screenToDoc(motionEvent.x, motionEvent.y)
+                            val docPt = screenToDoc(activeX, activeY)
                             if (isDraggingLightGizmo) {
                                 val normX = (docPt.x / project.canvasWidth).coerceIn(0.05f, 0.95f)
                                 val normY = (docPt.y / project.canvasHeight).coerceIn(0.05f, 0.95f)
@@ -330,26 +386,40 @@ fun StudioCanvas(
                                 return@pointerInteropFilter true
                             }
 
-                            if (motionEvent.pointerCount == 1 && !isTransforming && !reject) {
+                            if (!isTransforming && !reject && (motionEvent.pointerCount == 1 || isStylus)) {
                                 if (currentTool == ToolType.BONE_RIG && isIkMode) {
                                     onSolveIk(docPt.x, docPt.y)
                                 } else if (currentTool != ToolType.BONE_RIG) {
-                                    val tiltRad = motionEvent.getAxisValue(MotionEvent.AXIS_TILT)
+                                    val tiltRad = motionEvent.getAxisValue(MotionEvent.AXIS_TILT, activeIdx)
                                     val tiltDeg = Math.toDegrees(tiltRad.toDouble()).toFloat()
 
-                                    // 144Hz Stylus Precision: Extract all intermediate historical samples
+                                    // 144Hz Stylus Precision: Extract all intermediate historical samples for activeIdx
                                     val batch = mutableListOf<com.example.frameforge.model.StrokePoint>()
                                     val historyCount = motionEvent.historySize
                                     for (h in 0 until historyCount) {
-                                        val hDocPt = screenToDoc(motionEvent.getHistoricalX(h), motionEvent.getHistoricalY(h))
-                                        val hPressure = mapPressure(motionEvent.getHistoricalPressure(h))
+                                        val hDocPt = screenToDoc(
+                                            motionEvent.getHistoricalX(activeIdx, h),
+                                            motionEvent.getHistoricalY(activeIdx, h)
+                                        )
+                                        val hPressure = mapPressure(motionEvent.getHistoricalPressure(activeIdx, h))
                                         batch.add(com.example.frameforge.model.StrokePoint(hDocPt.x, hDocPt.y, hPressure, tiltDeg = tiltDeg))
                                     }
-                                    val currPressure = mapPressure(motionEvent.pressure)
+                                    val currPressure = mapPressure(activePressure)
                                     batch.add(com.example.frameforge.model.StrokePoint(docPt.x, docPt.y, currPressure, tiltDeg = tiltDeg))
 
                                     onUpdateStrokeBatch(batch)
                                 }
+                            }
+                            true
+                        }
+                        MotionEvent.ACTION_POINTER_UP -> {
+                            if (StylusPalmFilter.isStylusToolType(actionPtrTool)) {
+                                if (isDraggingLightGizmo) {
+                                    isDraggingLightGizmo = false
+                                } else if (!isTransforming && currentTool != ToolType.BONE_RIG) {
+                                    onFinishStroke()
+                                }
+                                isStylusStrokeInProgress = false
                             }
                             true
                         }
@@ -358,7 +428,7 @@ fun StudioCanvas(
                                 isDraggingLightGizmo = false
                                 return@pointerInteropFilter true
                             }
-                            if (!isTransforming && currentTool != ToolType.BONE_RIG && !reject) {
+                            if (!isTransforming && currentTool != ToolType.BONE_RIG && (!reject || isStylusStrokeInProgress)) {
                                 onFinishStroke()
                             }
                             isTransforming = false
@@ -369,6 +439,8 @@ fun StudioCanvas(
                     }
                 }
         ) {
+            @Suppress("UNUSED_VARIABLE")
+            val decodeTick = videoDecodeRevision
             val cx = size.width / 2f + offsetX
             val cy = size.height / 2f + offsetY
 
@@ -377,6 +449,11 @@ fun StudioCanvas(
             val docWidth = project.canvasWidth * scale
             val docHeight = project.canvasHeight * scale
 
+            withTransform({
+                if (rotationAngle != 0f) {
+                    rotate(degrees = rotationAngle, pivot = Offset(cx, cy))
+                }
+            }) {
             // Drop shadow behind paper
             drawRect(
                 color = Color(0x88000000),
@@ -694,6 +771,7 @@ fun StudioCanvas(
 
                 nativeCanvas.restore()
             }
+            }
         }
 
         // --- TOP ADJUSTMENT LIVE SLIDER HUD ---
@@ -940,6 +1018,7 @@ fun StudioCanvas(
                 scale = 1.0f
                 offsetX = 0f
                 offsetY = 0f
+                onResetRotation()
             },
             modifier = Modifier
                 .align(Alignment.BottomEnd)

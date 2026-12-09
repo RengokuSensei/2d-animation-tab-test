@@ -27,9 +27,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -128,6 +130,8 @@ fun A2NodeCompositorOverlay(
     GlassPill(
         modifier = modifier
             .fillMaxSize()
+            .statusBarsPadding()
+            .navigationBarsPadding()
             .padding(14.dp),
         cornerRadius = 24.dp,
         elevation = 20.dp
@@ -138,26 +142,22 @@ fun A2NodeCompositorOverlay(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(A2Theme.Ink900)
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
+                    modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(imageVector = Icons.Default.Hub, contentDescription = null, tint = A2Theme.Purple, modifier = Modifier.size(18.dp))
                     Text(
-                        text = "Interactive Node Compositor",
+                        text = "Node Compositor (${graph.nodes.size})",
                         color = Color.White,
                         fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "• ${graph.nodes.size} Nodes · Live DAG Wire Routing",
-                        color = A2Theme.Purple,
-                        fontSize = 10.sp,
-                        fontFamily = FontFamily.Monospace
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
                     )
                 }
 
@@ -171,11 +171,11 @@ fun A2NodeCompositorOverlay(
                             .clip(RoundedCornerShape(8.dp))
                             .background(Color.White.copy(alpha = 0.08f))
                             .clickable { onAutoArrange() }
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                            .padding(horizontal = 8.dp, vertical = 5.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = A2Theme.Amber, modifier = Modifier.size(12.dp))
-                            Text(text = "Auto Arrange", color = A2Theme.Amber, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            Text(text = "Arrange", color = A2Theme.Amber, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                         }
                     }
 
@@ -191,7 +191,8 @@ fun A2NodeCompositorOverlay(
                             text = "Done · Draw",
                             color = A2Theme.Ink950,
                             fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
                         )
                     }
                 }
@@ -228,12 +229,18 @@ fun A2NodeCompositorOverlay(
                 }
             }
 
-            // Interactive Node Canvas Area
+            // Interactive Node Canvas Area (horizontally scrollable so distant output nodes never clip offscreen)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
                     .background(A2Theme.Ink950)
+                    .horizontalScroll(rememberScrollState())
+            ) {
+            Box(
+                modifier = Modifier
+                    .width(1200.dp)
+                    .fillMaxHeight()
             ) {
                 // Connection Wires between nodes
                 Canvas(modifier = Modifier.fillMaxSize()) {
@@ -321,6 +328,7 @@ fun A2NodeCompositorOverlay(
                     }
                 }
             }
+            }
         }
     }
 }
@@ -365,6 +373,8 @@ fun A2VelocityCurveOverlay(
     GlassPill(
         modifier = modifier
             .fillMaxSize()
+            .statusBarsPadding()
+            .navigationBarsPadding()
             .padding(14.dp),
         cornerRadius = 24.dp,
         elevation = 20.dp
@@ -375,65 +385,60 @@ fun A2VelocityCurveOverlay(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(A2Theme.Ink900)
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                Text(
+                    text = "Velocity & Easing Graph",
+                    color = Color.White,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1
+                )
+
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(A2Theme.Accent)
+                        .clickable { onDone() }
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
                 ) {
-                    Text(
-                        text = "Universal Object Velocity & Easing",
-                        color = Color.White,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "• Interactive Touch Handles",
-                        color = A2Theme.Amber,
-                        fontSize = 10.sp,
-                        fontFamily = FontFamily.Monospace
-                    )
+                    Text(text = "Done · Draw", color = A2Theme.Ink950, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                 }
+            }
 
-                // Presets & Done
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    listOf(
-                        "Ease In-Out" to CubicBezierCurve(0.42f, 0.0f, 0.58f, 1.0f, "Ease In-Out"),
-                        "Elastic" to CubicBezierCurve(0.17f, 0.89f, 0.32f, 1.28f, "Elastic"),
-                        "Ease In" to CubicBezierCurve(0.42f, 0.0f, 1.0f, 1.0f, "Ease In"),
-                        "Ease Out" to CubicBezierCurve(0.0f, 0.0f, 0.58f, 1.0f, "Ease Out"),
-                        "Linear" to CubicBezierCurve(0.0f, 0.0f, 1.0f, 1.0f, "Linear")
-                    ).forEach { (label, preset) ->
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(Color.White.copy(alpha = 0.08f))
-                                .clickable {
-                                    p1x = preset.p1x
-                                    p1y = preset.p1y
-                                    p2x = preset.p2x
-                                    p2y = preset.p2y
-                                    onUpdateCurve(preset)
-                                }
-                                .padding(horizontal = 8.dp, vertical = 4.dp)
-                        ) {
-                            Text(text = label, color = A2Theme.TextSecondary, fontSize = 10.sp)
-                        }
-                    }
-
+            // Scrollable Curve Presets
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(A2Theme.Ink850)
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                listOf(
+                    "Ease In-Out" to CubicBezierCurve(0.42f, 0.0f, 0.58f, 1.0f, "Ease In-Out"),
+                    "Elastic" to CubicBezierCurve(0.17f, 0.89f, 0.32f, 1.28f, "Elastic"),
+                    "Ease In" to CubicBezierCurve(0.42f, 0.0f, 1.0f, 1.0f, "Ease In"),
+                    "Ease Out" to CubicBezierCurve(0.0f, 0.0f, 0.58f, 1.0f, "Ease Out"),
+                    "Linear" to CubicBezierCurve(0.0f, 0.0f, 1.0f, 1.0f, "Linear")
+                ).forEach { (label, preset) ->
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(A2Theme.Accent)
-                            .clickable { onDone() }
-                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color.White.copy(alpha = 0.08f))
+                            .clickable {
+                                p1x = preset.p1x
+                                p1y = preset.p1y
+                                p2x = preset.p2x
+                                p2y = preset.p2y
+                                onUpdateCurve(preset)
+                            }
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
                     ) {
-                        Text(text = "Done · Draw", color = A2Theme.Ink950, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Text(text = label, color = A2Theme.TextPrimary, fontSize = 10.sp, maxLines = 1)
                     }
                 }
             }
@@ -517,12 +522,12 @@ fun A2VelocityCurveOverlay(
                     }
 
                     Text(
-                        text = "Touch & drag orange or cyan control handles",
-                        color = Color.White.copy(alpha = 0.5f),
+                        text = "Drag orange / cyan handles",
+                        color = Color.White.copy(alpha = 0.65f),
                         fontSize = 9.sp,
                         fontFamily = FontFamily.Monospace,
                         modifier = Modifier
-                            .align(Alignment.BottomStart)
+                            .align(Alignment.TopEnd)
                             .padding(10.dp)
                     )
                 }
@@ -595,6 +600,8 @@ fun A2ColorGradeOverlay(
     GlassPill(
         modifier = modifier
             .fillMaxWidth()
+            .statusBarsPadding()
+            .navigationBarsPadding()
             .padding(14.dp),
         cornerRadius = 24.dp,
         elevation = 20.dp
@@ -901,16 +908,7 @@ fun A2Stage3DOverlay(
         }
     }
 
-    // Live Frame Playback Stepper in 3D Stage
-    LaunchedEffect(isPlaying) {
-        if (!isPlaying) return@LaunchedEffect
-        val intervalMs = (1000L / project.fps.coerceAtLeast(1).toLong()).coerceIn(16L, 100L)
-        while (isActive) {
-            delay(intervalMs)
-            val nextFrame = (currentFrame + 1) % project.totalFrames.coerceAtLeast(1)
-            onSetCurrentFrame(nextFrame)
-        }
-    }
+    // (Playback frame advancement is driven centrally by StudioViewModel.togglePlayback)
 
     // Construct visual planes list for 3D stage
     val planes = remember(project, currentFrame, stagedPhotoBitmap, photoOpacity) {
@@ -1013,6 +1011,8 @@ fun A2Stage3DOverlay(
     GlassPill(
         modifier = modifier
             .fillMaxSize()
+            .statusBarsPadding()
+            .navigationBarsPadding()
             .padding(10.dp),
         cornerRadius = 20.dp,
         elevation = 22.dp
@@ -1028,6 +1028,7 @@ fun A2Stage3DOverlay(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
+                    modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -1045,87 +1046,96 @@ fun A2Stage3DOverlay(
                             text = "3D Multiplane Depth Stage",
                             color = Color.White,
                             fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
                         )
                         Text(
-                            text = "Frame ${currentFrame + 1}/${project.totalFrames} · ${planes.size} Active Plates in Depth",
+                            text = "Frame ${currentFrame + 1}/${project.totalFrames} · ${planes.size} Active Plates",
                             color = A2Theme.TextSecondary,
                             fontSize = 9.sp,
-                            fontFamily = FontFamily.Monospace
+                            fontFamily = FontFamily.Monospace,
+                            maxLines = 1
                         )
                     }
                 }
 
-                // Camera Presets & Actions
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                // Done Button (single-line crisp)
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(A2Theme.Accent)
+                        .clickable { onDone() }
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
                 ) {
-                    // View Presets
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Color.White.copy(alpha = 0.06f))
-                            .padding(2.dp),
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        PresetPill(text = "Front 0°", isSelected = orbitYaw == 0f && orbitPitch == 0f) {
-                            orbitYaw = 0f; orbitPitch = 0f
-                        }
-                        PresetPill(text = "Orbit 26°", isSelected = orbitYaw == 26f && orbitPitch == 14f) {
-                            orbitYaw = 26f; orbitPitch = 14f
-                        }
-                        PresetPill(text = "Tower 76°", isSelected = orbitYaw == 76f && orbitPitch == 6f) {
-                            orbitYaw = 76f; orbitPitch = 6f
-                        }
-                        PresetPill(text = "Top 80°", isSelected = orbitYaw == 0f && orbitPitch == 80f) {
-                            orbitYaw = 0f; orbitPitch = 80f
-                        }
-                    }
+                    Text(text = "Done · Draw", color = A2Theme.Ink950, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                }
+            }
 
-                    // Parallax Fly-Through Toggle
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (isFlyThroughActive) A2Theme.Rose else Color.White.copy(alpha = 0.08f))
-                            .clickable { isFlyThroughActive = !isFlyThroughActive }
-                            .padding(horizontal = 10.dp, vertical = 6.dp)
-                    ) {
-                        Text(
-                            text = if (isFlyThroughActive) "⏸ Stop Fly" else "▶ Fly-Through",
-                            color = if (isFlyThroughActive) Color.White else A2Theme.Rose,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold
-                        )
+            // Scrollable Camera Presets & Actions Strip
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(A2Theme.Ink850)
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                // View Presets
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color.White.copy(alpha = 0.06f))
+                        .padding(2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    PresetPill(text = "Front 0°", isSelected = orbitYaw == 0f && orbitPitch == 0f) {
+                        orbitYaw = 0f; orbitPitch = 0f
                     }
+                    PresetPill(text = "Orbit 26°", isSelected = orbitYaw == 26f && orbitPitch == 14f) {
+                        orbitYaw = 26f; orbitPitch = 14f
+                    }
+                    PresetPill(text = "Tower 76°", isSelected = orbitYaw == 76f && orbitPitch == 6f) {
+                        orbitYaw = 76f; orbitPitch = 6f
+                    }
+                    PresetPill(text = "Top 80°", isSelected = orbitYaw == 0f && orbitPitch == 80f) {
+                        orbitYaw = 0f; orbitPitch = 80f
+                    }
+                }
 
-                    // Bake Parallax Button
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Color(0xFF38BDF8).copy(alpha = 0.15f))
-                            .border(1.dp, Color(0xFF38BDF8).copy(alpha = 0.4f), RoundedCornerShape(8.dp))
-                            .clickable { showBakeDialog = true }
-                            .padding(horizontal = 10.dp, vertical = 6.dp)
-                    ) {
-                        Text(
-                            text = "✨ Bake 3D Parallax",
-                            color = Color(0xFF38BDF8),
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
+                // Parallax Fly-Through Toggle
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (isFlyThroughActive) A2Theme.Rose else Color.White.copy(alpha = 0.08f))
+                        .clickable { isFlyThroughActive = !isFlyThroughActive }
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        text = if (isFlyThroughActive) "⏸ Stop Fly" else "▶ Fly-Through",
+                        color = if (isFlyThroughActive) Color.White else A2Theme.Rose,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
+                }
 
-                    // Done Button
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(A2Theme.Accent)
-                            .clickable { onDone() }
-                            .padding(horizontal = 12.dp, vertical = 6.dp)
-                    ) {
-                        Text(text = "Done · Draw", color = A2Theme.Ink950, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                    }
+                // Bake Parallax Button
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color(0xFF38BDF8).copy(alpha = 0.15f))
+                        .border(1.dp, Color(0xFF38BDF8).copy(alpha = 0.4f), RoundedCornerShape(8.dp))
+                        .clickable { showBakeDialog = true }
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        text = "✨ Bake 3D Parallax",
+                        color = Color(0xFF38BDF8),
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
                 }
             }
 

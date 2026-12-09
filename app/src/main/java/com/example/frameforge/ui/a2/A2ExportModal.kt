@@ -11,8 +11,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -38,11 +40,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 enum class ExportFormat(val label: String, val subtitle: String) {
-    MP4("MP4", "Video Animation"),
+    MP4("MP4", "Video"),
+    GIF("GIF", "Animated"),
     PNG("PNG", "Lossless"),
     SVG("SVG", "Vector"),
-    DXF("DXF", "CAD Vector"),
-    JPG("JPG", "Compressed")
+    JPG("JPG", "Photo")
 }
 
 enum class ExportRegion(val label: String) {
@@ -67,6 +69,8 @@ fun A2ExportModal(
     Box(
         modifier = modifier
             .fillMaxSize()
+            .statusBarsPadding()
+            .navigationBarsPadding()
             .background(Color.Black.copy(alpha = 0.65f))
             .clickable { onClose() },
         contentAlignment = Alignment.Center
