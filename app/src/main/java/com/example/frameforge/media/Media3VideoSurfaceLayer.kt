@@ -47,6 +47,26 @@ data class VideoStageSurfaceParams(
 )
 
 /**
+ * Pure aspect-fit sizing math shared by Media3 preview and export compositing.
+ * Fits [srcWidth]x[srcHeight] inside [boundsWidth]x[boundsHeight] without distortion.
+ */
+fun computeFittedSize(
+    srcWidth: Int,
+    srcHeight: Int,
+    boundsWidth: Int,
+    boundsHeight: Int
+): Pair<Int, Int> {
+    val safeSrcW = srcWidth.coerceAtLeast(1)
+    val safeSrcH = srcHeight.coerceAtLeast(1)
+    val safeBoundsW = boundsWidth.coerceAtLeast(1)
+    val safeBoundsH = boundsHeight.coerceAtLeast(1)
+    val fitScale = min(safeBoundsW.toFloat() / safeSrcW, safeBoundsH.toFloat() / safeSrcH)
+    val fitW = (safeSrcW * fitScale).roundToInt().coerceIn(1, safeBoundsW)
+    val fitH = (safeSrcH * fitScale).roundToInt().coerceIn(1, safeBoundsH)
+    return fitW to fitH
+}
+
+/**
  * Renders the hardware-accelerated Media3 [TextureView] video surface cleanly aligned with
  * [com.example.frameforge.ui.StudioCanvas]'s zoom/pan/rotation matrix.
  * Sizes the [TextureView] directly to the fitted aspect-ratio box inside [docWidth]x[docHeight]
@@ -109,9 +129,7 @@ fun Media3VideoSurfaceLayer(
                 val backupBmp = lastValidBitmap?.takeIf { !it.isRecycled }
                 val knownW = (videoSize?.first ?: backupBmp?.width ?: targetW).coerceAtLeast(1)
                 val knownH = (videoSize?.second ?: backupBmp?.height ?: targetH).coerceAtLeast(1)
-                val fitScale = min(targetW.toFloat() / knownW, targetH.toFloat() / knownH)
-                val fitW = (knownW * fitScale).roundToInt().coerceAtLeast(1)
-                val fitH = (knownH * fitScale).roundToInt().coerceAtLeast(1)
+                val (fitW, fitH) = computeFittedSize(knownW, knownH, targetW, targetH)
 
                 val showLiveSurface = renderedFirstFrame && videoSize != null
 

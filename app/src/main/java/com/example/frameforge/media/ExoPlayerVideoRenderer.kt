@@ -23,18 +23,57 @@ import com.example.frameforge.log.AppLogger
 import com.example.frameforge.model.A2VideoClip
 import com.example.frameforge.model.VideoRotoscopingTrack
 import com.example.frameforge.preflight.HardwareDiagnosticsBridge
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.launch
 import java.io.File
 import java.lang.ref.WeakReference
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
+
+internal class ScrubSettleScheduler(
+    private val handler: Handler = Handler(Looper.getMainLooper()),
+    private val clockMsProvider: () -> Long = { System.currentTimeMillis() },
+    private val settleDelayMs: Long = 75L,
+    private val rapidWindowMs: Long = 89L,
+    private val onIssueSeek: (exact: Boolean, targetMs: Long) -> Unit
+) {
+    private var lastSeekIssuedAtMs: Long = -1_000L
+    private var pendingRunnable: Runnable? = null
+    private val generation = AtomicLong(0L)
+
+    fun scheduleSeek(targetMs: Long) {
+        val now = clockMsProvider()
+        val elapsed = now - lastSeekIssuedAtMs
+        lastSeekIssuedAtMs = now
+        val token = generation.incrementAndGet()
+        cancelPendingSettle()
+
+        if (elapsed in 0L..rapidWindowMs) {
+            onIssueSeek(false, targetMs)
+            val runnable = Runnable {
+                if (generation.get() == token) {
+                    pendingRunnable = null
+                    onIssueSeek(true, targetMs)
+                }
+            }
+            pendingRunnable = runnable
+            handler.postDelayed(runnable, settleDelayMs)
+        } else {
+            onIssueSeek(true, targetMs)
+        }
+    }
+
+    fun cancelAll() {
+        generation.incrementAndGet()
+        cancelPendingSettle()
+    }
+
+    private fun cancelPendingSettle() {
+        pendingRunnable?.let { handler.removeCallbacks(it) }
+        pendingRunnable = null
+    }
+}
 
 /**
  * Official Maven androidx.media3 ExoPlayer preview renderer implementing [IVideoRenderer].
@@ -49,7 +88,6 @@ class ExoPlayerVideoRenderer(
     private val enableWarmFrameCache: Boolean = true
 ) : IVideoRenderer {
 
-    private val mainScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private val _prepareState = MutableStateFlow(VideoPrepareState.IDLE)
@@ -79,9 +117,19 @@ class ExoPlayerVideoRenderer(
     private var loadedClipId: String? = null
     private var lastAppliedSpeed: Float = 1.0f
     private var lastRequestedSeekMs: Long = -1L
-    private var lastSeekIssuedAtMs: Long = 0L
     private var lastPlayState: Boolean = false
-    private var settleJob: Job? = null
+    private var lastPlayFrameIndex: Int = -1
+
+    private val scrubScheduler = ScrubSettleScheduler(
+        handler = mainHandler,
+        clockMsProvider = clockMsProvider,
+        onIssueSeek = { exact, targetMs ->
+            val p = player ?: return@ScrubSettleScheduler
+            if (lastPlayState) return@ScrubSettleScheduler
+            p.setSeekParameters(if (exact) SeekParameters.EXACT else SeekParameters.CLOSEST_SYNC)
+            p.seekTo(targetMs)
+        }
+    )
 
     fun hasInitializedPlayer(): Boolean = player != null
 
@@ -224,7 +272,8 @@ class ExoPlayerVideoRenderer(
                 if (p.playWhenReady) p.playWhenReady = false
             }
             lastPlayState = false
-            settleJob?.cancel()
+            lastPlayFrameIndex = -1
+            scrubScheduler.cancelAll()
             return
         }
 
@@ -239,6 +288,7 @@ class ExoPlayerVideoRenderer(
 
         // Reuse prepared MediaItem across split segments sharing the same source URI!
         val uriChanged = loadedClipUri != clipUri
+        val clipSegmentChanged = !uriChanged && loadedClipId != activeClip.id
         if (uriChanged) {
             captureTextureSnapshot()
             loadedClipUri = clipUri
@@ -273,11 +323,10 @@ class ExoPlayerVideoRenderer(
         }
 
         if (isPlaying) {
-            settleJob?.cancel()
-            val wrappedOrJumped = !lastPlayState ||
-                (lastRequestedSeekMs >= 0L && targetMs + 250L < lastRequestedSeekMs) ||
-                abs(exo.currentPosition - targetMs) > 220L
-            if (!uriChanged && wrappedOrJumped) {
+            scrubScheduler.cancelAll()
+            val loopWrapped = lastPlayState && lastPlayFrameIndex >= 0 && frameIndex < lastPlayFrameIndex
+            val needsSeekOnPlay = !lastPlayState || clipSegmentChanged || loopWrapped
+            if (!uriChanged && needsSeekOnPlay) {
                 exo.setSeekParameters(SeekParameters.CLOSEST_SYNC)
                 exo.seekTo(targetMs)
             }
@@ -286,54 +335,36 @@ class ExoPlayerVideoRenderer(
                 exo.playWhenReady = true
             }
             lastPlayState = true
+            lastPlayFrameIndex = frameIndex
         } else {
             if (exo.playWhenReady) {
                 exo.playWhenReady = false
+                captureTextureSnapshot()
             }
             lastPlayState = false
+            lastPlayFrameIndex = -1
             if (!uriChanged && targetMs != lastRequestedSeekMs) {
-                scheduleCoalescedScrubSeek(exo, clipUri, targetMs)
+                scheduleCoalescedScrubSeek(targetMs)
             }
         }
     }
 
-    private fun scheduleCoalescedScrubSeek(exo: ExoPlayer, clipUri: String, targetMs: Long) {
-        val now = clockMsProvider()
-        val elapsedSinceSeek = now - lastSeekIssuedAtMs
-        lastSeekIssuedAtMs = now
+    private fun scheduleCoalescedScrubSeek(targetMs: Long) {
         lastRequestedSeekMs = targetMs
-
         captureTextureSnapshot()
         markBuffering()
-        settleJob?.cancel()
-
-        if (elapsedSinceSeek in 0L..89L) {
-            // Fast interactive drag: seek non-blocking to closest sync, then settle accurately
-            exo.setSeekParameters(SeekParameters.CLOSEST_SYNC)
-            exo.seekTo(targetMs)
-            settleJob = mainScope.launch {
-                delay(75L)
-                val p = player ?: return@launch
-                if (!lastPlayState && loadedClipUri == clipUri) {
-                    p.setSeekParameters(SeekParameters.EXACT)
-                    p.seekTo(targetMs)
-                }
-            }
-        } else {
-            // Single frame step or slow rotoscoping trace: exact decoded frame
-            exo.setSeekParameters(SeekParameters.EXACT)
-            exo.seekTo(targetMs)
-        }
+        scrubScheduler.scheduleSeek(targetMs)
     }
 
     private fun ensurePlayer(context: Context): ExoPlayer {
         player?.let { return it }
         val appCtx = context.applicationContext
         val cacheBudgetMb = HardwareDiagnosticsBridge.profileFlow.value?.previewCacheBudgetMb ?: 64
+        val maxBufferMs = if (cacheBudgetMb >= 96) 8000 else 4000
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
                 1500,
-                if (cacheBudgetMb >= 96) 8000 else 4000,
+                maxBufferMs,
                 250,
                 500
             )
@@ -342,6 +373,7 @@ class ExoPlayerVideoRenderer(
         val created = ExoPlayer.Builder(appCtx)
             .setLoadControl(loadControl)
             .build()
+        AppLogger.video("EXO_CREATE", "Lazily initialized ExoPlayer (maxBuffer=${maxBufferMs}ms)")
         created.repeatMode = Player.REPEAT_MODE_OFF
         created.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -350,7 +382,9 @@ class ExoPlayerVideoRenderer(
                     Player.STATE_READY -> {
                         _prepareState.value = VideoPrepareState.READY
                         _frameRevision.value = _frameRevision.value + 1L
-                        mainHandler.post { captureTextureSnapshot() }
+                        if (!lastPlayState) {
+                            mainHandler.post { captureTextureSnapshot() }
+                        }
                     }
                     Player.STATE_ENDED -> {
                         _prepareState.value = VideoPrepareState.READY
@@ -413,11 +447,12 @@ class ExoPlayerVideoRenderer(
     }
 
     override fun clearCache() {
-        settleJob?.cancel()
+        scrubScheduler.cancelAll()
         loadedClipUri = null
         loadedClipId = null
         lastRequestedSeekMs = -1L
         lastPlayState = false
+        lastPlayFrameIndex = -1
         _renderedCurrentClipFirstFrame.value = false
         _lastValidBitmap.value = null
         _activeVideoSize.value = null
@@ -427,7 +462,8 @@ class ExoPlayerVideoRenderer(
     }
 
     override fun release() {
-        settleJob?.cancel()
+        val hadPlayerOrClip = player != null || loadedClipUri != null
+        scrubScheduler.cancelAll()
         textureViewRef?.get()?.let { tv ->
             player?.clearVideoTextureView(tv)
         }
@@ -438,8 +474,12 @@ class ExoPlayerVideoRenderer(
         loadedClipId = null
         lastRequestedSeekMs = -1L
         lastPlayState = false
+        lastPlayFrameIndex = -1
         _renderedCurrentClipFirstFrame.value = false
         _prepareState.value = VideoPrepareState.IDLE
+        if (hadPlayerOrClip) {
+            AppLogger.video("EXO_RELEASE", "Released ExoPlayer and detached TextureView")
+        }
     }
 
     companion object {

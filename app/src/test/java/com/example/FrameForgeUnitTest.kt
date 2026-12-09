@@ -1119,5 +1119,58 @@ class FrameForgeUnitTest {
         assertFalse(settled.isStaleLastValidFrame)
         assertFalse("Unit test sample checks must not spin up ExoPlayer", renderer.hasInitializedPlayer())
     }
+
+    @Test
+    fun testMedia3AspectFitMath() {
+        // Portrait 1198x1920 into 1920x1080 stage -> must keep ~0.624 aspect, NOT 16:9
+        val (pW, pH) = com.example.frameforge.media.computeFittedSize(1198, 1920, 1920, 1080)
+        assertEquals(1080, pH)
+        assertEquals(1198f / 1920f, pW.toFloat() / pH.toFloat(), 0.01f)
+        assertTrue("Portrait width must stay < height inside 16:9 bounds", pW < pH)
+
+        // Landscape 1920x1080 into 1920x1080 stage -> exact fit
+        val (lW, lH) = com.example.frameforge.media.computeFittedSize(1920, 1080, 1920, 1080)
+        assertEquals(1920 to 1080, lW to lH)
+
+        // Square 1080x1080 into 1920x1080 stage -> centered 1080x1080
+        val (sW, sH) = com.example.frameforge.media.computeFittedSize(1080, 1080, 1920, 1080)
+        assertEquals(1080 to 1080, sW to sH)
+    }
+
+    @Test
+    fun testScrubSettleCancelledOnNewDrag() {
+        var fakeClockMs = 1_000L
+        val issued = mutableListOf<Pair<Boolean, Long>>()
+        val scheduler = com.example.frameforge.media.ScrubSettleScheduler(
+            handler = android.os.Handler(android.os.Looper.getMainLooper()),
+            clockMsProvider = { fakeClockMs },
+            settleDelayMs = 75L,
+            rapidWindowMs = 89L,
+            onIssueSeek = { exact, targetMs -> issued.add(exact to targetMs) }
+        )
+
+        // Initial slow tap -> immediate EXACT seek to 100ms
+        scheduler.scheduleSeek(100L)
+        assertEquals(listOf(true to 100L), issued)
+
+        // Rapid drag 1 at +40ms -> CLOSEST_SYNC to 500ms + pending EXACT settle at 500ms
+        fakeClockMs += 40L
+        scheduler.scheduleSeek(500L)
+        assertEquals(listOf(true to 100L, false to 500L), issued)
+
+        // Rapid drag 2 at +30ms (total +70ms < 75ms settle) -> cancels 500ms settle, issues CLOSEST_SYNC to 900ms
+        fakeClockMs += 30L
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(30, java.util.concurrent.TimeUnit.MILLISECONDS)
+        scheduler.scheduleSeek(900L)
+        assertEquals(listOf(true to 100L, false to 500L, false to 900L), issued)
+
+        // Advance past original + new settle window (100ms): ONLY 900ms EXACT settle must fire (ZERO back-jump to 500ms!)
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(100, java.util.concurrent.TimeUnit.MILLISECONDS)
+        assertEquals(
+            "Cancelled 500ms settle must never back-jump after newer 900ms drag",
+            listOf(true to 100L, false to 500L, false to 900L, true to 900L),
+            issued
+        )
+    }
 }
 
