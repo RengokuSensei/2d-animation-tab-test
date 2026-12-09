@@ -377,7 +377,12 @@ fun A2StudioScreen(
                 onToggleZenMode = { isZenMode = true },
                 onExportMp4 = {
                     isExportingMp4 = true
-                    viewModel.exportMp4 { file ->
+                    viewModel.exportMp4(
+                        stickerBitmap = stagedPhotoBitmap,
+                        stickerOpacity = photoOpacity,
+                        stickerFlipH = photoFlipH,
+                        stickerFlipV = photoFlipV
+                    ) { file ->
                         isExportingMp4 = false
                         if (file != null && file.exists()) {
                             Toast.makeText(context, "Exported MP4: ${file.name}", Toast.LENGTH_LONG).show()
@@ -863,12 +868,20 @@ fun A2StudioScreen(
         // 11d. CONCEPTS MULTI-FORMAT EXPORT MODAL (MP4, PNG, SVG, DXF, JPG)
         if (isExportModalOpen) {
             A2ExportModal(
+                hasVideoClip = project.videoTrack.clips.any { it.isCustomVideo && !it.videoUri.isNullOrBlank() },
+                isPipPreviewActive = !project.videoTrack.pipTransform.isUnderlayMode || !project.videoTrack.isUnderlay,
+                isTransparentBackground = project.backgroundPreset.isTransparent,
                 onTriggerExport = { format, region, incBg, incGrid, scale ->
                     isExportModalOpen = false
                     when (format) {
                         ExportFormat.MP4 -> {
                             isExportingMp4 = true
-                            viewModel.exportMp4 { file ->
+                            viewModel.exportMp4(
+                                stickerBitmap = stagedPhotoBitmap,
+                                stickerOpacity = photoOpacity,
+                                stickerFlipH = photoFlipH,
+                                stickerFlipV = photoFlipV
+                            ) { file ->
                                 isExportingMp4 = false
                                 if (file != null && file.exists()) {
                                     Toast.makeText(context, "Exported MP4: ${file.name}", Toast.LENGTH_LONG).show()

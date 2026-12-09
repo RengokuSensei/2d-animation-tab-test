@@ -1172,5 +1172,81 @@ class FrameForgeUnitTest {
             issued
         )
     }
+
+    @Test
+    fun testExportRouterSelectsMedia3OnlyForVideoWithClipsAndFlagOn() {
+        val clip = A2VideoClip(title = "clip.mp4", isCustomVideo = true, videoUri = "/tmp/clip.mp4")
+        val videoWithClip = com.example.frameforge.model.AnimationProject(
+            projectType = com.example.frameforge.model.ProjectType.VIDEO,
+            videoTrack = com.example.frameforge.model.VideoRotoscopingTrack(isEnabled = true, clips = listOf(clip))
+        )
+        val drawWithClip = videoWithClip.copy(projectType = com.example.frameforge.model.ProjectType.DRAW)
+        val drawingOnly = com.example.frameforge.model.AnimationProject(
+            projectType = com.example.frameforge.model.ProjectType.DRAW
+        )
+
+        assertTrue(com.example.frameforge.media.ExportRouter.shouldUseMedia3VideoExport(videoWithClip, useMedia3Export = true))
+        assertFalse("Safety fallback flag must disable Media3 export", com.example.frameforge.media.ExportRouter.shouldUseMedia3VideoExport(videoWithClip, useMedia3Export = false))
+        assertFalse("Drawing-only projects must remain on Mp4Encoder", com.example.frameforge.media.ExportRouter.shouldUseMedia3VideoExport(drawingOnly, useMedia3Export = true))
+        assertFalse("3B-2A keeps DRAW+underlay on Mp4Encoder until 3B-2B", com.example.frameforge.media.ExportRouter.shouldUseMedia3VideoExport(drawWithClip, useMedia3Export = true))
+    }
+
+    @Test
+    fun testMedia3ExportComputesSplitAndSpeedClipSpecs() {
+        // Three split clips produced by splitVideoClip (with ~1% visual NLE gap between splits)
+        val splits = listOf(
+            A2VideoClip(id = "c1", startPct = 0f, endPct = 32.5f, sourceStartMs = 0L, sourceDurationMs = 10_000L, speed = 1.0f, isCustomVideo = true, videoUri = "/tmp/src.mp4"),
+            A2VideoClip(id = "c2", startPct = 33.5f, endPct = 66.0f, sourceStartMs = 1_000L, sourceDurationMs = 10_000L, speed = 1.0f, isCustomVideo = true, videoUri = "/tmp/src.mp4"),
+            A2VideoClip(id = "c3", startPct = 67.0f, endPct = 100f, sourceStartMs = 2_000L, sourceDurationMs = 10_000L, speed = 1.0f, isCustomVideo = true, videoUri = "/tmp/src.mp4")
+        )
+        val specs = com.example.frameforge.media.Media3ExportEngine.computeVideoClipSpecs(splits, timelineDurationMs = 3_000L)
+        assertEquals("All 3 split clips must survive into export sequence", 3, specs.size)
+        val sumMs = specs.sumOf { it.expectedOutputMs }
+        assertTrue("Split sum ($sumMs ms) must match 3000ms timeline", sumMs in 2_980L..3_020L)
+
+        // Short 2.0s clip sped up to 2.0x -> exact 1.00s output duration
+        val sped = listOf(
+            A2VideoClip(id = "fast", startPct = 0f, endPct = 100f, sourceStartMs = 0L, sourceDurationMs = 2_000L, speed = 2.0f, isCustomVideo = true, videoUri = "/tmp/short.mp4")
+        )
+        val spedSpecs = com.example.frameforge.media.Media3ExportEngine.computeVideoClipSpecs(sped, timelineDurationMs = 2_000L)
+        assertEquals(1, spedSpecs.size)
+        assertEquals(2.0f, spedSpecs[0].speed, 0.01f)
+        assertEquals(1_000L, spedSpecs[0].expectedOutputMs)
+    }
+
+    @Test
+    fun testMedia3ExportResolvesFpsAndStickerOverlay() {
+        assertEquals(24, com.example.frameforge.media.Media3ExportEngine.resolveVideoProjectOutputFps(24, exportFpsCeiling = 60))
+        assertEquals(30, com.example.frameforge.media.Media3ExportEngine.resolveVideoProjectOutputFps(60, exportFpsCeiling = 30))
+
+        // Must never upscale 640x360 or 1920x1080 up to 4K maxSafeBounds
+        assertEquals(640 to 360, com.example.frameforge.media.Media3ExportEngine.resolveOutputDimensions(640, 360, 3840, 2160))
+        assertEquals(1920 to 1080, com.example.frameforge.media.Media3ExportEngine.resolveOutputDimensions(1920, 1080, 3840, 2160))
+        assertEquals(3840 to 2160, com.example.frameforge.media.Media3ExportEngine.resolveOutputDimensions(7680, 4320, 3840, 2160))
+
+        val redSticker = Bitmap.createBitmap(200, 200, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(android.graphics.Color.RED)
+        }
+        val placement = com.example.frameforge.media.Media3ExportEngine.computeStaticStickerPlacement(
+            stickerWidth = 200,
+            stickerHeight = 200,
+            outWidth = 640,
+            outHeight = 360
+        )
+        assertEquals(140f, placement.left, 0.5f)
+        assertEquals(0f, placement.top, 0.5f)
+        assertEquals(500f, placement.right, 0.5f)
+        assertEquals(360f, placement.bottom, 0.5f)
+        assertTrue("Placement must cover canvas center", placement.contains(320f, 180f))
+        assertFalse("Margins outside square sticker remain uncovered", placement.contains(10f, 180f))
+
+        val overlay = com.example.frameforge.media.Media3ExportEngine.prepareStaticStickerOverlayBitmap(
+            sticker = redSticker,
+            outWidth = 640,
+            outHeight = 360
+        )
+        assertEquals(640, overlay.width)
+        assertEquals(360, overlay.height)
+    }
 }
 

@@ -58,6 +58,9 @@ enum class ExportRegion(val label: String) {
 fun A2ExportModal(
     onTriggerExport: (ExportFormat, ExportRegion, Boolean, Boolean, Int) -> Unit,
     onClose: () -> Unit,
+    hasVideoClip: Boolean = false,
+    isPipPreviewActive: Boolean = false,
+    isTransparentBackground: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     var format by remember { mutableStateOf(ExportFormat.MP4) }
@@ -208,6 +211,35 @@ fun A2ExportModal(
                                     fontFamily = FontFamily.Monospace
                                 )
                             }
+                        }
+                    }
+                }
+
+                if (format == ExportFormat.MP4 && ((hasVideoClip && isPipPreviewActive) || isTransparentBackground)) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(A2Theme.Amber.copy(alpha = 0.14f))
+                            .border(1.dp, A2Theme.Amber.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        if (hasVideoClip && isPipPreviewActive) {
+                            Text(
+                                text = "PiP card styling is preview-only; export renders full-frame video.",
+                                color = A2Theme.Amber,
+                                fontSize = 10.sp,
+                                lineHeight = 13.sp
+                            )
+                        }
+                        if (isTransparentBackground) {
+                            Text(
+                                text = "MP4 does not support transparency; background will render black. Use PNG sequence for alpha.",
+                                color = A2Theme.Amber,
+                                fontSize = 10.sp,
+                                lineHeight = 13.sp
+                            )
                         }
                     }
                 }

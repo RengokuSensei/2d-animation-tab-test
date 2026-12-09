@@ -1087,20 +1087,32 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun exportMp4(onComplete: (File?) -> Unit) {
+    fun exportMp4(
+        stickerBitmap: Bitmap? = null,
+        stickerOpacity: Float = 1.0f,
+        stickerFlipH: Boolean = false,
+        stickerFlipV: Boolean = false,
+        onComplete: (File?) -> Unit
+    ) {
         viewModelScope.launch(Dispatchers.IO) {
+            // Capture immutable project snapshot at export start
             val p = _project.value
+            val gradingSnapshot = _colorGradingState.value
             _localExportState.value = LocalExportState(
                 isExporting = true,
                 totalFrames = p.totalFrames
             )
             withContext(Dispatchers.Main) { showStatus("Encoding MP4 Video...") }
 
-            val file = storage.exportMp4Streaming(
-                width = p.canvasWidth,
-                height = p.canvasHeight,
-                fps = p.fps,
-                totalFrames = p.totalFrames,
+            val file = com.example.frameforge.media.ExportRouter.exportProjectToMp4(
+                context = getApplication(),
+                project = p,
+                storage = storage,
+                colorGradingState = gradingSnapshot,
+                stickerBitmap = stickerBitmap,
+                stickerOpacity = stickerOpacity,
+                stickerFlipH = stickerFlipH,
+                stickerFlipV = stickerFlipV,
                 onProgress = { curr, total ->
                     _localExportState.update {
                         it.copy(
@@ -1109,23 +1121,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                         )
                     }
                 }
-            ) { frameIndex ->
-                DrawingEngine.compositeFrame(
-                    width = p.canvasWidth,
-                    height = p.canvasHeight,
-                    frameIndex = frameIndex,
-                    layers = p.layers,
-                    cels = p.cels,
-                    backgroundColor = p.resolvedBackgroundColorInt(),
-                    pdfTrack = p.pdfTrack,
-                    totalFrames = p.totalFrames,
-                    videoTrack = p.videoTrack,
-                    colorGradingState = _colorGradingState.value,
-                    context = getApplication(),
-                    objectTracks = p.objectTracks,
-                    fps = p.fps
-                )
-            }
+            )
 
             val galleryUri = if (file != null) storage.publishToGallery(file) else null
 
