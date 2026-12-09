@@ -1,205 +1,153 @@
-# 🎨 FrameForge — Cinematic 2D Animation Studio for Android Tablets
+<p align="center">
+  <img src="app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml" width="112" height="112" alt="FrameForge Logo" />
+</p>
+
+<h1 align="center">FrameForge</h1>
 
 <p align="center">
-  <img src="app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml" width="128" height="128" alt="FrameForge Logo" />
+  <b>Open-source Android Tablet 2D Animation &amp; Non-Linear Video Studio</b><br/>
+  Kotlin &bull; Jetpack Compose &bull; AndroidX Media3 &bull; Rust JNI (<code>libframeforge.so</code>) &bull; GLES / AGSL
 </p>
 
 <p align="center">
-  <b>A pro-grade, edge-to-edge full-screen 2D animation powerhouse engineered specifically for Android tablets and active styluses (Samsung S-Pen, Lenovo Precision Pen, Xiaomi Smart Pen).</b>
-</p>
-
-<p align="center">
-  <a href="https://github.com/RengokuSensei/2d-animation-tab-test/actions"><img src="https://img.shields.io/github/actions/workflow/status/RengokuSensei/2d-animation-tab-test/build-apk.yml?branch=main&style=flat-square&label=Build%20APK" alt="Build Status"></a>
-  <a href="https://github.com/RengokuSensei/2d-animation-tab-test/releases/latest"><img src="https://img.shields.io/github/v/release/RengokuSensei/2d-animation-tab-test?style=flat-square&color=blue&label=Latest%20APK" alt="Latest Release"></a>
-  <img src="https://img.shields.io/badge/Platform-Android%207.0%2B%20(API%2024--36)-green?style=flat-square" alt="Platform">
-  <img src="https://img.shields.io/badge/Kotlin-100%25-orange?style=flat-square" alt="Kotlin">
-  <img src="https://img.shields.io/badge/Stylus-144Hz%20Coalesced-purple?style=flat-square" alt="Stylus Rate">
+  <a href="https://github.com/RengokuSensei/2d-animation-tab-test/actions/workflows/build-apk.yml"><img src="https://img.shields.io/github/actions/workflow/status/RengokuSensei/2d-animation-tab-test/build-apk.yml?branch=main&style=flat-square&label=CI%20Build%20APK" alt="CI Build Status"></a>
+  <a href="https://github.com/RengokuSensei/2d-animation-tab-test/releases/latest"><img src="https://img.shields.io/github/v/release/RengokuSensei/2d-animation-tab-test?style=flat-square&color=6C7BFF&label=Latest%20APK" alt="Latest Release"></a>
+  <img src="https://img.shields.io/badge/Android-API%2024--36-2EA043?style=flat-square" alt="Android API 24-36">
+  <img src="https://img.shields.io/badge/Media3-1.11.1-E87148?style=flat-square" alt="AndroidX Media3 1.11.1">
+  <img src="https://img.shields.io/badge/License-AGPL--3.0-blue?style=flat-square" alt="License AGPL-3.0">
 </p>
 
 ---
 
-## 📥 Download & Install APK
+## Overview
 
-You can download the ready-to-install Android APK directly from the **[GitHub Releases Page](https://github.com/RengokuSensei/2d-animation-tab-test/releases/latest)**:
+**FrameForge** (`com.rengoku.frameforge`) is a tablet-first Android creative studio combining **2D frame-by-frame cel animation** and **non-linear video editing** in one hardware-aware application.
 
-1. **Download**: Grab [`app-debug.apk`](https://github.com/RengokuSensei/2d-animation-tab-test/releases/latest/download/app-debug.apk).
-2. **Transfer or Open**: Open the `.apk` file directly on your Android tablet.
-3. **Allow Install**: If prompted by Android, enable *"Install unknown apps"* for your browser or file manager.
-4. **Launch**: Open **FrameForge** and enjoy an edge-to-edge drawing canvas with zero input latency.
+Every core subsystem is stabilized against real Android hardware (verified on Brave Ark Android 16 tablet `4345952c` and automated GitHub Actions CI) with strict memory/GPU guards, clean separation between Drawing (`DRAW`) and Video (`VIDEO`) projects, and zero dual-clock A/V desync.
 
----
-
-## 🌟 The 7 Cinema Systems
-
-FrameForge bridges the gap between freehand tablet sketching (like *Procreate*) and professional non-linear animation editors (like *Procreate Dreams*, *Toon Boom Harmony*, and *Blender Grease Pencil*).
-
-```
-   ┌─────────────────────────────────────────────────────────────┐
-   │                   FRAMEFORGE STUDIO CANVAS                  │
-   │  [⚡ Auto: 600ms]      [☀️ Light Gizmo]      [🧅 Light Table]│
-   │                                                             │
-   │            (144Hz Coalesced Pressure + Tilt Ink)            │
-   │                                                             │
-   │   Layer 3 (Foreground)   ────────  Z = +200px (Multiplane)  │
-   │   Layer 2 (Character)    ────────  Z = 0px    (Hero Plane)  │
-   │   Layer 1 (Background)   ────────  Z = -400px (Parallax)    │
-   └─────────────────────────────────────────────────────────────┘
-   │  [✂️ Split] [⏳ Stretch] [🧲 Snap] [📈 Graph]  00:04.12 [Play]│
-   │  ├──[Clip 1: Intro]──┼──[Clip 2: Jump]──┼──[Clip 3: Land]───┤
-   └─────────────────────────────────────────────────────────────┘
-```
-
-### 1. 🎬 Precision NLE Timeline Editing Studio
-- **Stylus Razor Split Gesture**: Flick or swipe vertically downward across any clip at the playhead with your stylus to instantaneously slice drawing clips, video tracks, or audio stems into two independent clips.
-- **Trim Handles (`[` & `]`) with Live Delta**: Grab either edge of a clip to adjust start and end frames with live delta tooltips (`+04f` / `-00:02.12`).
-- **Ripple & Roll Editing**: Trim an out-point and automatically pull subsequent clips forward, eliminating awkward blank gaps.
-- **Slip & Slide Mode**: Slide the internal cel sequence inside a trimmed window without moving the clip's position on the master timeline.
-- **Dynamic Time-Stretch**: Speed-ramp animations from **25% slow-mo** to **400% fast-forward** with linear or cubic keyframe interpolation.
-- **Magnetic Snapping (`🧲`)**: Automatically snap clip boundaries and playhead scrubs to adjacent clip edges, scene markers, and audio waveform beat peaks with golden guide lines.
-
-### 2. 🧅 Unified Multi-Layer Onion Skinning & "Shift-and-Trace" Light Table
-- **Transform- & 3D-Aware Ghost Compositor**: Ghosts of previous (`t-1`) and future (`t+1`) frames are projected through the exact composite camera matrix ($s = \frac{f}{f + z}$) rather than rendering flat raw bitmaps.
-- **Local vs. World Space Mode**: Lock onion skin ghosts to the character's local origin so you can draw secondary limb motion cleanly even while the character translates across the screen.
-- **On-Screen Light Table Gizmo**: Temporarily translate, rotate (`⤹ -15°`, `⤸ +15°`), or scale onion skin reference frames right on the canvas. Tap **Reset Pegs** to snap back to true spatial coordinates once your in-between is inked.
-- **Per-Layer Onion Pinning (`🧅`)**: Pin specific line-art or layout layers to remain visible in onion skin while ignoring background fills.
-
-### 3. ⚡ Freehand Auto-Advance Frame Engine (Flipbook Mode)
-Draw continuous animations without ever lifting your hand to touch the timeline bar:
-- **Mode A: Stroke-Lift Auto-Advance (Debounce Timer)**:
-  - When you lift your stylus (`ACTION_UP`), a configurable timer starts (**0ms Instant**, **250ms Fast Sketch**, **600ms Multi-Stroke**, **1200ms Detailed**) with an on-screen circular progress indicator.
-  - Upon timer expiry, the current cel commits to Frame $N$, Frame $N+1$ is spawned automatically, and the previous frame turns into coral-red onion skin immediately.
-- **Mode B: Live Loop Flipbook ("Draw While Playing")**:
-  - The timeline plays continuously in a loop at a selected rate (**4, 8, or 12 FPS**) while you sketch directly on the canvas. Each stroke segment is stamped onto the exact frame passing under the playhead.
-- **Mode C: Smart Momentum Auto-Clone**:
-  - Automatically clones Frame $N$'s geometry into Frame $N+1$ shifted along the velocity vector $(\Delta x, \Delta y)$ of your final stylus flick for fluid projectiles, particles, and kinetic debris.
-
-### 4. 👁️ Psychovisual Scene Transitions
-Exploits biological and psychovisual limits of the human visual cortex for seamless cinematic cuts:
-- **Saccadic Whip-Pan**: Exploits saccadic masking with directional streak blur and exponential velocity curves over 4–8 frames.
-- **Shonen Retinal Impact Strobe**: 1–2 frame stark monochrome threshold flash and speed-lines that temporarily resets retinal edge detection, masking drastic spatial cuts.
-- **Automatic Motion Smears**: Synthesizes 2D directional motion smear hulls between fast keyframe poses for fluid 24 FPS playback without tedious in-betweening.
-- **Optical-Flow Morph**: Blends contours through a 3×3 deformation lattice.
-- **Foveal Gaze Iris Wipe**: Focuses viewer attention directly onto the incoming focal point.
-
-### 5. 📈 Custom Velocity & Cubic Bezier Curve Editor
-- Interactive dual-mode graph editor for all animated properties (`Position`, `Rotation`, `Scale`, `Z-Depth`, `Shader Intensity`, `Time Remap`).
-- **Value Graph**: Plots explicit property curves over frame time.
-- **Velocity Graph**: Displays rate of change with draggable tangent handles $(P_1, P_2)$ for custom ease-in/ease-out acceleration.
-
-### 6. 🌌 2.5D / 3D Multiplane Camera & Depth Staging
-- Assign independent Z-depths to art layers (Foreground: $+200\text{px}$, Character: $0\text{px}$, Midground: $-300\text{px}$, Distant Sky: $-1200\text{px}$).
-- Real-time parallax camera pans with field-of-view perspective scaling ($s = \frac{f}{f + z}$) and subtle focal plane defocus.
-
-### 7. ☀️ Cinematic VFX Shaders & Interactive Light Gizmo
-- **Interactive Light Gizmo (`☀️`)**: Drag the glowing sun/point light directly across the canvas to adjust directional lighting, rim highlights, and cast shadows in real time.
-- **Atmospheric Haze & Fog**: Distance-based color absorption.
-- **Stylized Grain & Chromatic Aberration**: Adds vintage analog texture and cinematic edge dispersion.
+### Install Prebuilt APK
+1. Download `app-debug.apk` from the **[GitHub Releases Page](https://github.com/RengokuSensei/2d-animation-tab-test/releases/latest)**.
+2. Install on Android 7.0+ tablet/phone (tested up to Android 16 / API 36).
 
 ---
 
-## ✍️ Hardware Stylus & Tablet Precision
+## Verified Capabilities Today (on `main`)
 
-FrameForge is designed around the raw hardware capabilities of Android tablets:
-- **144Hz / 120Hz Coalesced Event Sampling**: Extracts all intermediate historical motion events (`MotionEvent.getHistoricalX/Y`) between display refreshes for silky, jagged-free curves.
-- **Hardware Stylus Tilt Detection**: Extracts `MotionEvent.AXIS_TILT` to modulate brush shading width dynamically.
-- **Hardware S-Pen Button Eraser Toggle**: Pressing the physical button on the stylus or flipping to the eraser tip (`TOOL_TYPE_ERASER`) instantly toggles erasing without hunting for on-screen menus.
-- **Hardware Palm Rejection**: Filters accidental finger touches while stylus tip is hovered or in contact.
-
----
-
-### 8. 🎨 DaVinci Resolve Pro Color Wheels & ASC CDL
-- **Three-Way Color Wheels**: Independent Lift (Shadows), Gamma (Midtones), Gain (Highlights), and Master Offset controls with per-channel RGB balance.
-- **ASC CDL Formula**: Exact implementation of $(In \times Slope + Offset)^{Power}$ with color saturation matrix.
-- **White Balance (Kelvin)**: Planckian blackbody algorithm converting 2500K (warm tungsten desk lamp) to 9500K (deep azure sky) with Green-Magenta tint axis.
-- **Film Emulation Presets**: One-tap Hollywood *Teal & Orange*, *Kodak Vision3 500T*, *Fuji Eterna Cinema*, *Bleach Bypass Silver*, *Film Noir B&W*, *Makoto Shinkai Anime*, and *UPSC Warm Study*.
-
-### 9. 🟩 Industry-Proven Chroma Keying & Matte Tools
-- **Studio Keying**: Green screen (`#00FF00`), Blue screen (`#0000FF`), and eyedropper color sampling.
-- **Color Similarity & Smoothstep Roll-off**: Prevents jagged aliased edges around hair, cloth, and fine details.
-- **Edge Despill Suppression**: Average, Max Adjacent, and Weighted algorithms suppress green spill on skin and props without color degradation.
-- **Contact Shadow Recovery**: Automatically recovers and preserves natural floor and prop contact shadows under keyed subjects.
-- **Diagnostic B&W Matte Mode**: Inspect the exact alpha silhouette channel in monochrome.
-
-### 10. ✂️ Natron / Silhouette FX Rotoscoping with Per-Vertex Feathering
-- **Dual Spline System**: Each vertex has an inner core anchor point $(x, y)$, Bezier curvature tangents, and an independent **feather vector** $(fx, fy)$.
-- **Variable Feathering**: Sharp hard footwear (0px feather) and fast-moving motion-blurred hands (35px feather) within the exact same mask shape!
-- **Whisker Vector Guides**: Interactive visual whisker lines connecting anchors to their feather handles.
-- **Shape Inversion & Keyframe Tweening**: Keyframe vertex positions over time with automatic Hermite smoothstep shape tweening.
-
-### 11. 📈 Glaxnimate / Blender Graph Curve Editor & Dope Sheet
-- **Dope Sheet Mode**: Multi-track horizontal keyframe diamond strip $\diamondsuit$ for instant timing, sliding, and stretch adjustments.
-- **Bezier Graph Editor**: Dual-coordinate spline graph with sub-frame precision.
-- **Tangent Handle Modes**: *Auto-Clamped* (prevents value overshoot), *Aligned* (smooth colinear), *Free* (broken tangents), and *Vector*.
-
-### 12. 🖥️ Distributed Headless GPU Render Farm (Laptop GTX 1650 Offload)
-- **Zero Tablet Thermal Throttling**: Offload heavy 4K 60fps renders from the tablet to your laptop/workstation.
-- **Python Render Daemon**: Dedicated workstation server (`scripts/frameforge_render_daemon.py`) using NVIDIA NVENC hardware acceleration (`h264_nvenc`).
-- **Real-Time Network Telemetry**: Streams live render progress, frame rate (FPS), and ETA directly back to your tablet screen.
+| Area | Implemented & Verified Status |
+| :--- | :--- |
+| **UI-1: Obsidian Home Hub & Project Creator** | Adaptive tablet left navigation rail (`All Projects`, `Drawing & Animation`, `Video Studio`), search bar, live hardware tier pill, mode-tinted project cards, and visual New Project Wizard (aspect ratios `16:9 / 9:16 / 1:1 / 4:3 / Custom`, FPS, transparency swatch, safe tier warnings). |
+| **Hardware Preflight & Diagnostics** | Startup off-thread `HardwareScanner` (`GpuAndCodecProbe`, `Vulkan` check, `MediaCodec` H.264/HEVC/4K caps, `ThermalAndStallMonitor`, `ProbeGuard` crash counter + cooldown, `EngineThreads` bounded pools) + interactive Home Settings diagnostics sheet with Re-scan. |
+| **Rust Native Core (`libframeforge.so`)** | Compiled via `cargo-ndk` (`arm64-v8a` & `x86_64`) with `catch_unwind` + `tainted` panic shield verified on live hardware (`NativeEngine`). |
+| **Stylus Precision & Palm Protection** | Coalesced high-rate stylus input with `StylusPalmFilter` (multi-pointer & hover proximity filtering) + selectable finger/stylus modes and hardware eraser detection. |
+| **GPU Media3 Video Preview** | Lazy `ExoPlayerVideoRenderer` behind `IVideoRenderer`, aspect-fitted GPU `TextureView` surface (`Media3VideoSurfaceLayer`), two-stage scrub settle (`CLOSEST_SYNC` → `EXACT` with generation cancellation), and buffered last-frame retention (zero black flashes). |
+| **Hardware Media3 Export (`VIDEO` + `DRAW`)** | **`VIDEO`**: `Media3 Transformer` multi-split/trim/speed (`SonicAudioProcessor` pitch-preserved), mixed audio + silent clip handling, static RGBA Drawing Sticker `BitmapOverlay`.<br>**`DRAW` + Underlay**: Exact `Background → Fitted Underlay → Animated 2D Cels` GL shader + `CelTimelineBitmapOverlay` (`0.23%` stage parity diff at 24fps, `12fps → 60fps` integer-multiple pacing, `9:16` white pillar parity, bounded LRU cache, immutable snapshot cleanup in `finally`). |
+| **Persistence & Compatibility** | Atomic `.ffproj` JSON save/load (`ProjectStorage`) with backward-compatible v1/v2 loading and force-stop reload verification. |
 
 ---
 
-## 🛠️ Project Structure
+## Architecture & Repository Layout
 
-```
+```text
 2d-animation-tab-test/
-├── .github/workflows/
-│   └── build-apk.yml               # Automated CI build & GitHub Release pipeline
-├── app/
-│   ├── src/main/java/com/example/
-│   │   ├── MainActivity.kt         # Edge-to-edge Activity entry point
-│   │   └── frameforge/
-│   │       ├── cinema/             # Color Wheels, Keying, Roto, Tracking, Curves, NLE, Light Gizmo
-│   │       ├── engine/             # 144Hz Drawing Engine, IK, Rotoscoping, Procedural
-│   │       ├── export/             # Streaming MP4 (MediaCodec) & GIF Encoders
-│   │       ├── model/              # Rigging, Timeline, Drawing & Vector Models
-│   │       ├── network/            # Headless GPU Render Farm Client & Bridge
-│   │       ├── pdf/                # PDF Slide Importer & Animated Handwriting Reveal Engine
-│   │       ├── ui/                 # Full-Screen Procreate Canvas, TopBar, SliderHUD, Timeline
-│   │       │   └── popovers/       # Color Grading, Chroma Key, Roto, Curves, Render Farm, VFX
-│   │       └── viewmodel/          # StudioViewModel state orchestration
-│   ├── src/test/java/com/example/  # Comprehensive unit test suite (Robolectric & JUnit)
-│   └── build.gradle.kts            # Android Gradle Plugin 9.1 & Compose configuration
-└── gradle/
-    └── libs.versions.toml          # Centralized version catalog
-```
-
-### Running the Headless Render Farm Daemon on Laptop:
-```bash
-# On your Linux laptop with NVIDIA GPU:
-python3 scripts/frameforge_render_daemon.py
+├── .github/workflows/build-apk.yml    # CI: JDK 21, cargo-ndk (arm64-v8a/x86_64), Gradle 9.3.1 tests & APK
+├── docs/
+│   ├── MASTER_ARCHITECTURE_AND_PORTING_PROCESS.md
+│   ├── MULTI_TRACK_SCHEMA_DESIGN.md   # Schema v3 & CompositionPlayer / UI-2..UI-3 architecture spec
+│   └── UI_UX_REFORM_BLUEPRINT.md      # 4-screen tablet UI/UX redesign blueprint
+├── rust-core/                         # Rust SIMD color/vector/spline workspace (frameforge-core, frameforge-jni)
+├── scripts/
+│   ├── check_upstream_updates.sh      # Sync watcher for AbsentMotion, klipp, videomator
+│   └── frameforge_render_daemon.py    # Companion workstation render bridge helper
+└── app/src/main/java/com/example/frameforge/
+    ├── media/         # IVideoRenderer, ExoPlayerVideoRenderer, Media3ExportEngine,
+    │                  # BackgroundPadGlEffect, CelTimelineBitmapOverlay, ExportRouter
+    ├── preflight/     # HardwareScanner, HardwareProfile, GpuAndCodecProbe, ProbeGuard, EngineThreads
+    ├── nativecore/    # NativeEngine JNI bridge -> libframeforge.so
+    ├── engine/        # DrawingEngine, StylusPalmFilter, RotoscopingEngine, Mp4Encoder (fallback)
+    ├── export/        # ProjectStorage (.ffproj serializer/loader), GIF/MP4 utilities
+    ├── model/         # AnimationProject (v2), A2VideoClip, VideoRotoscopingTrack, DrawingCel
+    ├── ui/
+    │   ├── theme/     # StudioTheme obsidian palette & tokens
+    │   ├── home/      # HomeNavHost, HomeDashboardScreen, HomeDashboardComponents, NewProjectWizardDialog
+    │   └── a2/        # Legacy combined editor shell (frozen for clean UI-2 / UI-3 replacement)
+    ├── viewmodel/     # StudioViewModel
+    ├── cinema/        # Color grading models & unified timeline model drafts
+    └── pdf/           # PdfDocumentTrack & reference renderer
 ```
 
 ---
 
-## 🏗️ Building from Source
+## Tracked Open-Source Upstreams
+
+FrameForge tracks three open-source editors outside this repo's build tree (see [`UPSTREAM_REFERENCES.md`](UPSTREAM_REFERENCES.md) and [`NOTICE`](NOTICE)) and checks upstream fixes via `./scripts/check_upstream_updates.sh`:
+
+| Upstream | License | Focus Ported Into FrameForge |
+| :--- | :--- | :--- |
+| **[AbsentMotion](https://github.com/Comett1225/AbsentMotion)** | `Apache-2.0` | Startup GPU/Vulkan/Thermal hardware scanner (`preflight/`), tablet `DeskWorkspace` UX patterns, vector/shape library, keyframe curves (`CycleLoop`/`BoneDynamics`), and GitHub community effect-pack importer |
+| **[klipp](https://github.com/Flabbjaxaren/klipp)** | `GPL-3.0-only` | Official Maven `androidx.media3` single-clock architecture, heap/decoder guards, panic-safe Rust JNI (`catch_unwind`), multi-track `V1..Vn`/`A1..An` NLE workflows, magnetic timeline, swipe-down `KnifeBack` razor, trim loupe, stereo dBFS meters, LUT color tools |
+| **[videomator](https://git.naxod.com/luca/videomator)** | `AGPL-3.0-only` | Pure-Kotlin audio authoring helpers (`MicRecorder` WAV voiceover, `WaveformPeaks` decimation, 50× zoom waveform trimming, SOLA audio time-stretch) — plugged strictly into Media3's single clock |
+
+> **Architectural Rule**: FrameForge uses standard Maven `androidx.media3` (`ExoPlayer` / `CompositionPlayer` / `Transformer`) as its single master A/V clock and media pipeline — never vendoring forked `:media3-*` forks or running competing playback audio clocks.
+
+---
+
+## Roadmap & Future Improvements
+
+Currently, `HomeDashboardScreen` & `NewProjectWizardDialog` use the reformed **UI-1** Obsidian UX, while opening a project still routes into the legacy `A2StudioScreen` shell. Work proceeds in tested, backend-first milestones:
+
+- [x] **Baseline #1 & Checkpoint 1.5** — Package rename (`com.rengoku.frameforge`), `AGPL-3.0` + `NOTICE`, stylus hover/palm rejection, atomic `.ffproj` save/load, Home + `DRAW`/`VIDEO` mode fork.
+- [x] **Phase 3A** — Hardware Scanner, Diagnostics sheet, `ProbeGuard`, `EngineThreads`, and `arm64-v8a` Rust panic recovery.
+- [x] **Phase 3B-1, 3B-2A & 3B-2B** — `IVideoRenderer`, `ExoPlayer` GPU preview, `Media3 Transformer` exports for both `VIDEO` + static sticker and `DRAW` + video underlay + animated per-frame cels.
+- [ ] **Multi-Track Preview Spike (`Media3 CompositionPlayer`)** — Benchmark `androidx.media3.transformer.CompositionPlayer` vs synchronized dual-`ExoPlayer` surfaces (`2` video tracks, `30s` drift test, decoder limit fallback).
+- [ ] **Milestone UI-2A — Pro Video Editor Workspace (`ui/videoeditor/`)**:
+  - `schemaVersion = 3` (`videoTracks` migration from v1/v2 + persistent storage under `filesDir/frameforge_media/`).
+  - Unobstructed Pro NLE UI: left quality/snap/razor/zoom rail, center monitor + transport, stackable `V1..Vn` filmstrip tracks, pinch-zoom timeline ruler, magnetic snap, and **persisted draggable/resizable/rotatable Drawing Stickers** matching export 1:1 (verified at 1080p).
+- [ ] **Milestone UI-3 — Minimalist 2D Painting & Cel Studio (`ui/painting/`)**:
+  - Full-screen (`>= 80%`) unobstructed drawing canvas with auto-hiding translucent panels during stylus strokes, left vertical Size/Opacity/Color/Eyedropper/Symmetry rail, collapsible Layers & PDF reference drawer, and slim foldable `F1..Fn` flipbook cel bar.
+- [ ] **Milestone UI-2B — Multi-Track Audio (`A1..An`) & Waveform Engine**:
+  - Real SAF `audio/*` **Import Audio**, background PCM `WaveformPeaks`, `MicRecorder` voiceover WAV capture, clip gain/fade/trim/split, stereo L/R dBFS meters, and multi-stem AAC mixing on Media3's single clock.
+- [ ] **Phase 3B-3 — Advanced Export Studio Format Matrix**:
+  - Hardware-gated `HEVC`, `4K`, `60fps`, `GIF`, and `PNG Sequence (Transparent Alpha)` presets.
+- [ ] **Pro Motion, Shaders & Effect Ports (from Tracked Upstreams)**:
+  - Interactive Bezier Velocity & Value Graph Editor + Dope Sheet (`AbsentMotion`).
+  - Expandable Vector Shape Catalog, Freehand Pen, Text & Auto-Captions, `KnifeBack` swipe razor, and `Modifier.magnifier` trim loupe (`AbsentMotion` / `klipp`).
+  - AGSL `RuntimeShader` / GLES FX pipeline, **AbsentMotion GitHub Effect-Pack Importer** (with attribution/safety badges), and Pro Color Wheels / LUT grading.
+  - Workstation GPU Offload Daemon calibration (`scripts/frameforge_render_daemon.py`).
+
+---
+
+## Building & Testing Locally
 
 ### Prerequisites
-- **JDK 17** (e.g. Eclipse Temurin 17)
-- **Android SDK** with Platform API 36 and Build-Tools 36.0.0
-- **Gradle 9.3+**
+- **JDK 21** (Eclipse Temurin 21, matching `.github/workflows/build-apk.yml`)
+- **Android SDK** (`compileSdk = 36`, Build-Tools `36.0.0`, NDK `26.1.10909125` if rebuilding Rust `.so` locally)
+- **Gradle `9.3.1`** (`gradle` in PATH or `~/.gradle/local-dist/gradle-9.3.1/bin/gradle`)
+- **Rust toolchain + `cargo-ndk`** (`aarch64-linux-android`, `x86_64-linux-android` targets for `rust-core/`)
 
-### Local Build
+### Commands
 ```bash
-# Clone the repository
+# 1. Clone & configure local signing / env
 git clone https://github.com/RengokuSensei/2d-animation-tab-test.git
 cd 2d-animation-tab-test
-
-# Copy environment template
 cp .env.example .env
 
-# Build debug APK
-./gradlew assembleDebug --stacktrace
+# 2. (Optional if modifying rust-core/) Rebuild JNI libs into app/src/main/jniLibs/
+(cd rust-core && cargo ndk --platform 24 -t arm64-v8a -t x86_64 -o ../app/src/main/jniLibs build --release -p frameforge-jni)
 
-# Output APK location:
-# app/build/outputs/apk/debug/app-debug.apk
+# 3. Run all JVM unit tests & assemble debug APK
+gradle testDebugUnitTest assembleDebug
+
+# 4. Run on-device hardware Media3 export verification suite (with Android tablet attached)
+gradle assembleDebugAndroidTest
+adb install -r -t app/build/outputs/apk/debug/app-debug.apk
+adb install -r -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+adb shell "am instrument -w -e class com.example.Media3ExportDeviceTest com.rengoku.frameforge.test/androidx.test.runner.AndroidJUnitRunner"
 ```
+
+*(Note: `app/src/main/jniLibs/` binaries are gitignored and built automatically during GitHub Actions CI or locally via `cargo-ndk`.)*
 
 ---
 
-## 📄 License & Attributions
-This project is free and open-source software licensed under the **GNU Affero General Public License v3.0 (AGPL-3.0)** — see [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE).
+## License
 
-Upstream open-source foundations tracked & integrated by subsystem:
-- **AbsentMotion** (`Apache-2.0`) — Based on AbsentMotion by the AbsentMotion authors (https://github.com/Comett1225/AbsentMotion)
-- **Klipp** (`GPL-3.0-only`, combined per GPLv3/AGPLv3 §13) — https://github.com/Flabbjaxaren/klipp
-- **Videomator** (`AGPL-3.0-only`) — https://git.naxod.com/luca/videomator
+Licensed under the **GNU Affero General Public License v3.0 (AGPL-3.0)** — see [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE).
