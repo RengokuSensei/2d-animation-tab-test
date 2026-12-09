@@ -52,6 +52,8 @@ import androidx.compose.ui.window.DialogProperties
 import com.example.frameforge.model.AspectRatioPreset
 import com.example.frameforge.model.CanvasBackgroundPreset
 import com.example.frameforge.model.ProjectType
+import com.example.frameforge.preflight.HardwareDiagnosticsBridge
+import com.example.frameforge.preflight.HardwareProfile
 import com.example.frameforge.ui.a2.A2Theme
 
 data class NewProjectConfig(
@@ -68,15 +70,21 @@ data class NewProjectConfig(
 
 @Composable
 fun NewProjectWizardDialog(
+    hardwareProfile: HardwareProfile? = null,
     onDismiss: () -> Unit,
     onCreate: (NewProjectConfig) -> Unit
 ) {
+    val safeDefaults = remember(hardwareProfile) {
+        HardwareDiagnosticsBridge.applyHardwareSafeDefaults(hardwareProfile)
+    }
     var selectedMode by remember { mutableStateOf(ProjectType.DRAW) }
     var projectName by remember { mutableStateOf("") }
     var selectedRatio by remember { mutableStateOf(AspectRatioPreset.RATIO_16_9) }
-    var customWidthText by remember { mutableStateOf("1920") }
-    var customHeightText by remember { mutableStateOf("1080") }
-    var selectedFps by remember { mutableIntStateOf(24) }
+    var customWidthText by remember(safeDefaults) { mutableStateOf(safeDefaults.first.toString()) }
+    var customHeightText by remember(safeDefaults) {
+        mutableStateOf(if (safeDefaults.first == 1280) "720" else "1080")
+    }
+    var selectedFps by remember(safeDefaults) { mutableIntStateOf(safeDefaults.second) }
     var selectedFramesText by remember { mutableStateOf("24") }
     var selectedBgPreset by remember { mutableStateOf(CanvasBackgroundPreset.STUDIO_PAPER) }
     var customBgArgb by remember { mutableLongStateOf(0xFF1E293BL) }
@@ -93,6 +101,7 @@ fun NewProjectWizardDialog(
     val resolvedHeight = customHeightText.toIntOrNull()?.coerceIn(240, 3840) ?: selectedRatio.defaultHeight
     val resolvedFrames = selectedFramesText.toIntOrNull()?.coerceIn(1, 7200) ?: 24
     val durationSec = resolvedFrames.toFloat() / selectedFps.coerceAtLeast(1).toFloat()
+    val riskWarning = hardwareProfile?.wizardRiskWarning(resolvedWidth, resolvedHeight, selectedFps)
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -325,6 +334,23 @@ fun NewProjectWizardDialog(
                                 modifier = Modifier.width(84.dp)
                             )
                         }
+                    }
+                }
+
+                if (!riskWarning.isNullOrBlank()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color(0x26F59E0B))
+                            .border(1.dp, Color(0x66F59E0B), RoundedCornerShape(10.dp))
+                            .padding(horizontal = 10.dp, vertical = 7.dp)
+                    ) {
+                        Text(
+                            text = "⚠ $riskWarning — still selectable if you want to override.",
+                            color = Color(0xFFFCD34D),
+                            fontSize = 10.5.sp
+                        )
                     }
                 }
 

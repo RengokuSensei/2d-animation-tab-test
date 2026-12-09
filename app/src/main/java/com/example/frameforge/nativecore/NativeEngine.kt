@@ -26,6 +26,10 @@ object NativeEngine {
 
     external fun nativeInit(): Boolean
 
+    external fun nativeProbeCapabilities(triggerTestPanic: Boolean = false): String?
+
+    external fun nativeResetPanicLatch(): Boolean
+
     external fun nativeSmoothStroke(
         xs: FloatArray,
         ys: FloatArray,

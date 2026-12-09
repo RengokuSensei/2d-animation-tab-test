@@ -997,5 +997,82 @@ class FrameForgeUnitTest {
         assertEquals(150, restored.totalFrames)
         assertEquals(com.example.frameforge.model.CanvasBackgroundPreset.TRANSPARENT, restored.backgroundPreset)
     }
+
+    @Test
+    fun testProbeGuardRetriesUpToThreeThenSkipsUntilRescan() {
+        val retry0 = com.example.frameforge.preflight.ProbeGuard.judgeFailureState(failures = 0, wasInProgress = false)
+        assertTrue(retry0.shouldRunProbe)
+        assertFalse(retry0.skippedDueToFailures)
+
+        val retry2 = com.example.frameforge.preflight.ProbeGuard.judgeFailureState(failures = 2, wasInProgress = true)
+        assertTrue("Second failure should still retry probe", retry2.shouldRunProbe)
+        assertFalse(retry2.skippedDueToFailures)
+
+        val skip3 = com.example.frameforge.preflight.ProbeGuard.judgeFailureState(failures = 3, wasInProgress = true)
+        assertFalse("After 3 failures, startup probe must skip", skip3.shouldRunProbe)
+        assertTrue(skip3.skippedDueToFailures)
+        assertEquals(3, skip3.failureCount)
+    }
+
+    @Test
+    fun testHardwareProfileSplitsCeilingsAndWizardWarnings() {
+        val midProfile = com.example.frameforge.preflight.HardwareProfile(
+            cacheKey = "fp|1",
+            gpuTier = com.example.frameforge.preflight.GpuTier.MID,
+            gpuVendor = "Qualcomm",
+            gpuRenderer = "Adreno 619",
+            vulkanSupported = true,
+            agslSupported = true,
+            displayRefreshHz = 120f,
+            previewFpsCeiling = 30,
+            exportFpsCeiling = 30,
+            maxSafeWidth = 1920,
+            maxSafeHeight = 1080,
+            supportsHevc = false,
+            supportsAvc4k = false,
+            previewCacheBudgetMb = 64,
+            cpuCores = 8,
+            recommendedWorkerThreads = 2,
+            totalRamMb = 6144,
+            thermalStatus = "Nominal",
+            nativeEngineLoaded = true,
+            nativeSummary = "arch=aarch64",
+            probeStatus = com.example.frameforge.preflight.ProbeStatus.READY,
+            probeFailureCount = 0,
+            probeDurationMs = 15L
+        )
+        assertEquals(120f, midProfile.displayRefreshHz, 0.01f)
+        assertEquals(30, midProfile.previewFpsCeiling)
+        assertEquals(30, midProfile.exportFpsCeiling)
+
+        // Safe preset gives no warning
+        assertEquals(null, midProfile.wizardRiskWarning(1920, 1080, 24))
+
+        // Over 4K / 60fps produces soft warning while leaving preset selectable
+        val warn4k60 = midProfile.wizardRiskWarning(3840, 2160, 60)
+        assertNotNull(warn4k60)
+        assertTrue(warn4k60!!.contains("May be slow"))
+
+        // JSON round-trip preserves split ceilings
+        val roundTripped = com.example.frameforge.preflight.HardwareProfile.fromJson(midProfile.toJson())
+        assertNotNull(roundTripped)
+        assertEquals(com.example.frameforge.preflight.GpuTier.MID, roundTripped!!.gpuTier)
+        assertEquals(120f, roundTripped.displayRefreshHz, 0.01f)
+        assertEquals(64, roundTripped.previewCacheBudgetMb)
+    }
+
+    @Test
+    fun testThermalMapAndStallWatchThreshold() {
+        assertEquals(
+            "Nominal",
+            com.example.frameforge.preflight.ThermalAndStallMonitor.mapThermalStatus(android.os.PowerManager.THERMAL_STATUS_NONE)
+        )
+        assertTrue(
+            com.example.frameforge.preflight.ThermalAndStallMonitor.mapThermalStatus(android.os.PowerManager.THERMAL_STATUS_SEVERE)
+                .contains("Severe")
+        )
+        assertTrue(com.example.frameforge.preflight.ThermalAndStallMonitor.STALL_THRESHOLD_MS >= 2_500L)
+        assertTrue(com.example.frameforge.preflight.ThermalAndStallMonitor.STALL_COOLDOWN_MS >= 30_000L)
+    }
 }
 

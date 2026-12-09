@@ -55,6 +55,8 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.frameforge.export.SavedProjectSummary
 import com.example.frameforge.model.ProjectType
+import com.example.frameforge.preflight.HardwareProfile
+import com.example.frameforge.preflight.ProbeStatus
 import com.example.frameforge.ui.a2.A2Theme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -71,6 +73,7 @@ private enum class HomeFilter(val label: String) {
 @Composable
 fun HomeDashboardScreen(
     refreshSignal: Int,
+    hardwareProfile: HardwareProfile? = null,
     loadSummaries: suspend () -> List<SavedProjectSummary>,
     onOpenProject: (SavedProjectSummary) -> Unit,
     onCreateNewProject: (NewProjectConfig) -> Unit,
@@ -150,6 +153,27 @@ fun HomeDashboardScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    val hwBadgeText = when {
+                        hardwareProfile == null -> "Scanning GPU..."
+                        hardwareProfile.probeStatus == ProbeStatus.SKIPPED_AFTER_FAILURES -> "GPU Probe Paused"
+                        else -> "${hardwareProfile.gpuTier.label} · ${hardwareProfile.displayRefreshHz.toInt()}Hz · Max ${hardwareProfile.exportFpsCeiling}fps"
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color.White.copy(alpha = 0.06f))
+                            .border(1.dp, A2Theme.GlassBorder, RoundedCornerShape(10.dp))
+                            .clickable { onOpenSettings() }
+                            .padding(horizontal = 10.dp, vertical = 8.dp)
+                    ) {
+                        Text(
+                            text = hwBadgeText,
+                            color = A2Theme.TextSecondary,
+                            fontSize = 10.sp,
+                            fontFamily = FontFamily.Monospace
+                        )
+                    }
+
                     IconButton(
                         onClick = onOpenSettings,
                         modifier = Modifier
@@ -285,6 +309,7 @@ fun HomeDashboardScreen(
 
     if (isWizardOpen) {
         NewProjectWizardDialog(
+            hardwareProfile = hardwareProfile,
             onDismiss = { isWizardOpen = false },
             onCreate = { config ->
                 isWizardOpen = false
