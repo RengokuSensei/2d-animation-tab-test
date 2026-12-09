@@ -1,9 +1,11 @@
 package com.example
 
+import android.graphics.Bitmap
 import com.example.frameforge.ai.AiMotionAssistant
 import com.example.frameforge.engine.DrawingEngine
 import com.example.frameforge.engine.InverseKinematics
 import com.example.frameforge.engine.ProceduralMotion
+import com.example.frameforge.model.A2VideoClip
 import com.example.frameforge.model.BonePose
 import com.example.frameforge.model.SkeletonRig
 import com.example.frameforge.model.StrokePoint
@@ -1073,6 +1075,49 @@ class FrameForgeUnitTest {
         )
         assertTrue(com.example.frameforge.preflight.ThermalAndStallMonitor.STALL_THRESHOLD_MS >= 2_500L)
         assertTrue(com.example.frameforge.preflight.ThermalAndStallMonitor.STALL_COOLDOWN_MS >= 30_000L)
+    }
+
+    @Test
+    fun testVideoRendererRetainsLastFrameDuringBuffering() {
+        val renderer = com.example.frameforge.media.ExoPlayerVideoRenderer(enableWarmFrameCache = false)
+        assertFalse("ExoPlayer must stay lazy-uninitialized until active clip playback", renderer.hasInitializedPlayer())
+
+        val clip = A2VideoClip(
+            id = "clip-1",
+            title = "ref.mp4",
+            startPct = 0f,
+            endPct = 100f,
+            sourceStartMs = 0L,
+            sourceDurationMs = 4000L,
+            speed = 1.0f,
+            isCustomVideo = true,
+            videoUri = "/tmp/fake_clip.mp4"
+        )
+
+        val validBmp = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
+        renderer.recordValidFrame("/tmp/fake_clip.mp4", 100_000L, validBmp)
+
+        val readySample = renderer.getFrame(context = null, clip = clip, sourceTimeUs = 100_000L, syncForExport = false)
+        assertEquals(com.example.frameforge.media.VideoPrepareState.READY, readySample.state)
+        assertEquals(validBmp, readySample.bitmap)
+        assertFalse(readySample.isStaleLastValidFrame)
+
+        // Transition to BUFFERING on seek / clip transition: must retain validBmp instead of returning null
+        renderer.markBuffering()
+        val bufferingSample = renderer.getFrame(context = null, clip = clip, sourceTimeUs = 500_000L, syncForExport = false)
+        assertEquals(com.example.frameforge.media.VideoPrepareState.BUFFERING, bufferingSample.state)
+        assertNotNull("Last valid frame must stay cached during BUFFERING to prevent black flashes", bufferingSample.bitmap)
+        assertEquals(validBmp, bufferingSample.bitmap)
+        assertTrue(bufferingSample.isStaleLastValidFrame)
+
+        // Verify new rendered frame clears stale flag cleanly
+        val nextBmp = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
+        renderer.recordValidFrame("/tmp/fake_clip.mp4", 500_000L, nextBmp)
+        val settled = renderer.getFrame(context = null, clip = clip, sourceTimeUs = 500_000L, syncForExport = false)
+        assertEquals(com.example.frameforge.media.VideoPrepareState.READY, settled.state)
+        assertEquals(nextBmp, settled.bitmap)
+        assertFalse(settled.isStaleLastValidFrame)
+        assertFalse("Unit test sample checks must not spin up ExoPlayer", renderer.hasInitializedPlayer())
     }
 }
 

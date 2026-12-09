@@ -285,6 +285,7 @@ fun A2StudioScreen(
                 StudioCanvas(
                     project = project,
                     currentFrame = currentFrame,
+                    isPlaying = isPlaying,
                     currentTool = currentTool,
                     currentStroke = currentStroke,
                     onionSkinConfig = onionSkinConfig,

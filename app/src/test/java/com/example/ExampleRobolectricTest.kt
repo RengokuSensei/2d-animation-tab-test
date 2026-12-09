@@ -23,5 +23,9 @@ class ExampleRobolectricTest {
   fun `test launch MainActivity`() {
     val controller = org.robolectric.Robolectric.buildActivity(MainActivity::class.java).setup()
     org.junit.Assert.assertNotNull(controller.get())
+    org.junit.Assert.assertFalse(
+      "ExoPlayer must stay lazy-uninitialized during Home cold launch",
+      com.example.frameforge.media.ExoPlayerVideoRenderer.shared.hasInitializedPlayer()
+    )
   }
 }

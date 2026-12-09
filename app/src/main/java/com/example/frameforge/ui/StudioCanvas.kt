@@ -37,9 +37,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -71,6 +73,11 @@ import com.example.frameforge.engine.DrawingEngine
 import com.example.frameforge.engine.RotoscopingEngine
 import com.example.frameforge.engine.StylusPalmFilter
 import com.example.frameforge.engine.VideoFrameCache
+import com.example.frameforge.media.ExoPlayerVideoRenderer
+import com.example.frameforge.media.IVideoRenderer
+import com.example.frameforge.media.Media3VideoSurfaceLayer
+import com.example.frameforge.media.VideoPrepareState
+import com.example.frameforge.media.VideoStageSurfaceParams
 import com.example.frameforge.model.AdjustmentState
 import com.example.frameforge.model.AdjustmentType
 import com.example.frameforge.model.AnimationProject
@@ -97,6 +104,8 @@ import kotlin.math.sin
 fun StudioCanvas(
     project: AnimationProject,
     currentFrame: Int,
+    isPlaying: Boolean = false,
+    videoRenderer: IVideoRenderer = ExoPlayerVideoRenderer.shared,
     currentTool: ToolType,
     currentStroke: DrawingStroke?,
     onionSkinConfig: OnionSkinConfig,
@@ -216,6 +225,69 @@ fun StudioCanvas(
             val docX = rx / scale + project.canvasWidth / 2f
             val docY = ry / scale + project.canvasHeight / 2f
             return Offset(docX, docY)
+        }
+
+        val prepareState by videoRenderer.prepareState.collectAsState()
+        val gpuDecodeRevision by videoRenderer.frameRevision.collectAsState()
+        val activeVideoClip = remember(project.videoTrack, currentFrame, project.totalFrames) {
+            videoRenderer.resolveActiveClip(currentFrame, project.totalFrames, project.videoTrack)
+        }
+        val isUnderlayVideo = project.videoTrack.isUnderlay && project.videoTrack.pipTransform.isUnderlayMode
+        val useGpuSurfacePreview = activeVideoClip != null &&
+            videoRenderer is ExoPlayerVideoRenderer &&
+            prepareState != VideoPrepareState.ERROR
+
+        LaunchedEffect(
+            activeVideoClip,
+            currentFrame,
+            project.totalFrames,
+            project.fps,
+            project.videoTrack.isEnabled,
+            project.videoTrack.pipTransform.isVisible,
+            isPlaying
+        ) {
+            videoRenderer.syncTimelineState(
+                context = context,
+                track = project.videoTrack,
+                frameIndex = currentFrame,
+                totalFrames = project.totalFrames,
+                fps = project.fps,
+                isPlaying = isPlaying
+            )
+        }
+
+        DisposableEffect(videoRenderer) {
+            onDispose {
+                videoRenderer.release()
+            }
+        }
+
+        val gpuVideoLayer = remember(videoRenderer) {
+            movableContentOf<VideoStageSurfaceParams> { params ->
+                (videoRenderer as? ExoPlayerVideoRenderer)?.let { exoRenderer ->
+                    Media3VideoSurfaceLayer(renderer = exoRenderer, params = params)
+                }
+            }
+        }
+
+        val videoSurfaceParams = if (useGpuSurfacePreview && activeVideoClip != null) {
+            VideoStageSurfaceParams(
+                activeClip = activeVideoClip,
+                track = project.videoTrack,
+                docWidth = project.canvasWidth,
+                docHeight = project.canvasHeight,
+                containerWidthPx = containerWidthPx,
+                containerHeightPx = containerHeightPx,
+                scale = scale,
+                offsetX = offsetX,
+                offsetY = offsetY,
+                rotationAngle = rotationAngle,
+                isUnderlay = isUnderlayVideo
+            )
+        } else null
+
+        if (videoSurfaceParams != null && isUnderlayVideo) {
+            gpuVideoLayer(videoSurfaceParams)
         }
 
         Canvas(
@@ -443,7 +515,7 @@ fun StudioCanvas(
                 }
         ) {
             @Suppress("UNUSED_VARIABLE")
-            val decodeTick = videoDecodeRevision
+            val decodeTick = videoDecodeRevision + gpuDecodeRevision
             val cx = size.width / 2f + offsetX
             val cy = size.height / 2f + offsetY
 
@@ -457,51 +529,54 @@ fun StudioCanvas(
                     rotate(degrees = rotationAngle, pivot = Offset(cx, cy))
                 }
             }) {
-            // Drop shadow behind canvas
-            drawRect(
-                color = Color(0x88000000),
-                topLeft = Offset(docLeft + 6f * scale, docTop + 10f * scale),
-                size = Size(docWidth, docHeight)
-            )
-
-            // Canvas Background Base (transparent checkerboard, project custom color, or paper override)
-            if (project.backgroundPreset == CanvasBackgroundPreset.TRANSPARENT) {
+            val skipOpaqueCanvasFill = useGpuSurfacePreview && isUnderlayVideo
+            if (!skipOpaqueCanvasFill) {
+                // Drop shadow behind canvas
                 drawRect(
-                    color = Color(0xFF1E222B),
-                    topLeft = Offset(docLeft, docTop),
+                    color = Color(0x88000000),
+                    topLeft = Offset(docLeft + 6f * scale, docTop + 10f * scale),
                     size = Size(docWidth, docHeight)
                 )
-                val cellPx = (28f * scale).coerceAtLeast(10f)
-                val cols = (docWidth / cellPx).toInt() + 1
-                val rows = (docHeight / cellPx).toInt() + 1
-                for (r in 0 until rows) {
-                    for (c in 0 until cols) {
-                        if ((r + c) % 2 == 0) {
-                            val x = docLeft + c * cellPx
-                            val y = docTop + r * cellPx
-                            val w = minOf(cellPx, docLeft + docWidth - x)
-                            val h = minOf(cellPx, docTop + docHeight - y)
-                            if (w > 0f && h > 0f) {
-                                drawRect(
-                                    color = Color(0xFF2B303D),
-                                    topLeft = Offset(x, y),
-                                    size = Size(w, h)
-                                )
+
+                // Canvas Background Base (transparent checkerboard, project custom color, or paper override)
+                if (project.backgroundPreset == CanvasBackgroundPreset.TRANSPARENT) {
+                    drawRect(
+                        color = Color(0xFF1E222B),
+                        topLeft = Offset(docLeft, docTop),
+                        size = Size(docWidth, docHeight)
+                    )
+                    val cellPx = (28f * scale).coerceAtLeast(10f)
+                    val cols = (docWidth / cellPx).toInt() + 1
+                    val rows = (docHeight / cellPx).toInt() + 1
+                    for (r in 0 until rows) {
+                        for (c in 0 until cols) {
+                            if ((r + c) % 2 == 0) {
+                                val x = docLeft + c * cellPx
+                                val y = docTop + r * cellPx
+                                val w = minOf(cellPx, docLeft + docWidth - x)
+                                val h = minOf(cellPx, docTop + docHeight - y)
+                                if (w > 0f && h > 0f) {
+                                    drawRect(
+                                        color = Color(0xFF2B303D),
+                                        topLeft = Offset(x, y),
+                                        size = Size(w, h)
+                                    )
+                                }
                             }
                         }
                     }
-                }
-            } else {
-                val baseBgColor = if (paperPreset != CanvasPaperPreset.HEAVYWEIGHT) {
-                    paperPreset.color
                 } else {
-                    Color(project.backgroundColorArgb.toInt())
+                    val baseBgColor = if (paperPreset != CanvasPaperPreset.HEAVYWEIGHT) {
+                        paperPreset.color
+                    } else {
+                        Color(project.backgroundColorArgb.toInt())
+                    }
+                    drawRect(
+                        color = baseBgColor,
+                        topLeft = Offset(docLeft, docTop),
+                        size = Size(docWidth, docHeight)
+                    )
                 }
-                drawRect(
-                    color = baseBgColor,
-                    topLeft = Offset(docLeft, docTop),
-                    size = Size(docWidth, docHeight)
-                )
             }
 
             // Canvas border
@@ -576,8 +651,8 @@ fun StudioCanvas(
                     nativeCanvas.restore()
                 }
 
-                // 1. Draw 4K Video Rotoscoping & Stage Underlay
-                if (project.videoTrack.isEnabled && (project.videoTrack.isUnderlay || project.videoTrack.pipTransform.isUnderlayMode)) {
+                // 1. Draw 4K Video Rotoscoping & Stage Underlay (CPU fallback when GPU surface inactive)
+                if (!useGpuSurfacePreview && project.videoTrack.isEnabled && (project.videoTrack.isUnderlay && project.videoTrack.pipTransform.isUnderlayMode)) {
                     RotoscopingEngine.renderVideoStagePiP(
                         canvas = nativeCanvas,
                         docWidth = project.canvasWidth,
@@ -790,8 +865,8 @@ fun StudioCanvas(
                     }
                 }
 
-                // 15. Draw Video Stage PiP Floating Window (A2_studio.html specification)
-                if (project.videoTrack.isEnabled && !project.videoTrack.pipTransform.isUnderlayMode && project.videoTrack.pipTransform.isVisible) {
+                // 15. Draw Video Stage PiP Floating Window (CPU fallback when GPU surface inactive)
+                if (!useGpuSurfacePreview && project.videoTrack.isEnabled && !project.videoTrack.pipTransform.isUnderlayMode && project.videoTrack.pipTransform.isVisible) {
                     RotoscopingEngine.renderVideoStagePiP(
                         canvas = nativeCanvas,
                         docWidth = project.canvasWidth,
@@ -811,6 +886,10 @@ fun StudioCanvas(
                 nativeCanvas.restore()
             }
             }
+        }
+
+        if (videoSurfaceParams != null && !isUnderlayVideo) {
+            gpuVideoLayer(videoSurfaceParams)
         }
 
         // --- TOP ADJUSTMENT LIVE SLIDER HUD ---
