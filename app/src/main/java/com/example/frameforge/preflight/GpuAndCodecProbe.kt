@@ -33,7 +33,8 @@ object GpuAndCodecProbe {
         val supportsAvc4k: Boolean,
         val maxWidth: Int,
         val maxHeight: Int,
-        val exportFpsCeiling: Int
+        val exportFpsCeiling: Int,
+        val maxConcurrentVideoDecoders: Int
     )
 
     fun buildCacheKey(): String {
@@ -53,19 +54,20 @@ object GpuAndCodecProbe {
         val vulkanSupported = hasVulkanHardware(context)
         val agslSupported = Build.VERSION.SDK_INT >= 33
         val refreshHz = readDisplayRefreshHz(context)
-        val codecCaps = runCatching { probeVideoEncoders() }.getOrElse {
+        val (totalRamMb, memClassMb) = readMemoryStats(context)
+        val cpuCores = Runtime.getRuntime().availableProcessors().coerceAtLeast(2)
+
+        val codecCaps = runCatching { probeVideoCodecs(totalRamMb) }.getOrElse {
             warnings += "MediaCodec probe fell back: ${it.message}"
             CodecCapabilitiesSummary(
                 supportsHevc = false,
                 supportsAvc4k = false,
                 maxWidth = 1920,
                 maxHeight = 1080,
-                exportFpsCeiling = 30
+                exportFpsCeiling = 30,
+                maxConcurrentVideoDecoders = 2
             )
         }
-
-        val (totalRamMb, memClassMb) = readMemoryStats(context)
-        val cpuCores = Runtime.getRuntime().availableProcessors().coerceAtLeast(2)
 
         val tier = classifyGpuTier(
             renderer = gl.renderer,
@@ -119,7 +121,8 @@ object GpuAndCodecProbe {
             probeStatus = ProbeStatus.READY,
             probeFailureCount = failureCount,
             probeDurationMs = elapsedMs,
-            warnings = warnings
+            warnings = warnings,
+            maxConcurrentVideoDecoders = codecCaps.maxConcurrentVideoDecoders
         )
     }
 
@@ -190,7 +193,7 @@ object GpuAndCodecProbe {
         }.getOrDefault(4096 to 256)
     }
 
-    private fun probeVideoEncoders(): CodecCapabilitiesSummary {
+    private fun probeVideoCodecs(totalRamMb: Int): CodecCapabilitiesSummary {
         val all = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
         val avcEncoders = all.filter {
             it.isEncoder && MediaFormat.MIMETYPE_VIDEO_AVC in it.supportedTypes
@@ -198,12 +201,21 @@ object GpuAndCodecProbe {
         val hevcEncoders = all.filter {
             it.isEncoder && MediaFormat.MIMETYPE_VIDEO_HEVC in it.supportedTypes
         }
+        val avcDecoders = all.filter {
+            !it.isEncoder && MediaFormat.MIMETYPE_VIDEO_AVC in it.supportedTypes
+        }
 
         val hwAvc = avcEncoders.firstOrNull { isHardwareAcceleratedCompat(it) } ?: avcEncoders.firstOrNull()
         val hwHevc = hevcEncoders.firstOrNull { isHardwareAcceleratedCompat(it) } ?: hevcEncoders.firstOrNull()
+        val hwAvcDec = avcDecoders.firstOrNull { isHardwareAcceleratedCompat(it) } ?: avcDecoders.firstOrNull()
 
         val avcCaps = runCatching { hwAvc?.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC)?.videoCapabilities }.getOrNull()
         val hevcCaps = runCatching { hwHevc?.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_HEVC)?.videoCapabilities }.getOrNull()
+        val avcDecCaps = runCatching { hwAvcDec?.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC) }.getOrNull()
+
+        val rawMaxInstances = runCatching { avcDecCaps?.maxSupportedInstances }.getOrNull() ?: 4
+        val ramCap = if (totalRamMb <= 4096) 2 else 4
+        val maxConcurrentDecoders = rawMaxInstances.coerceIn(1, ramCap)
 
         val supportsAvc4k = avcCaps?.isSizeSupported(3840, 2160) == true
         val supportsHevc4k = hevcCaps?.isSizeSupported(3840, 2160) == true
@@ -234,7 +246,8 @@ object GpuAndCodecProbe {
             supportsAvc4k = supportsAvc4k,
             maxWidth = maxW,
             maxHeight = maxH,
-            exportFpsCeiling = exportCeiling
+            exportFpsCeiling = exportCeiling,
+            maxConcurrentVideoDecoders = maxConcurrentDecoders
         )
     }
 

@@ -45,7 +45,8 @@ data class HardwareProfile(
     val probeStatus: ProbeStatus,
     val probeFailureCount: Int,
     val probeDurationMs: Long,
-    val warnings: List<String> = emptyList()
+    val warnings: List<String> = emptyList(),
+    val maxConcurrentVideoDecoders: Int = 2
 ) {
     /**
      * Soft guardrail check for NewProjectWizardDialog: pre-selects safe defaults, and warns clearly
@@ -93,6 +94,7 @@ data class HardwareProfile(
             put("probeFailureCount", probeFailureCount)
             put("probeDurationMs", probeDurationMs)
             put("warnings", JSONArray(warnings))
+            put("maxConcurrentVideoDecoders", maxConcurrentVideoDecoders)
         }
     }
 
@@ -130,7 +132,8 @@ data class HardwareProfile(
                     probeStatus = ProbeStatus.CACHED,
                     probeFailureCount = json.optInt("probeFailureCount", 0),
                     probeDurationMs = json.optLong("probeDurationMs", 0L),
-                    warnings = warns
+                    warnings = warns,
+                    maxConcurrentVideoDecoders = json.optInt("maxConcurrentVideoDecoders", 2).coerceIn(1, 8)
                 )
             } catch (_: Exception) {
                 null

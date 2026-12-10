@@ -407,4 +407,132 @@ class Media3ExportDeviceTest {
             retriever.release()
         }
     }
+
+    @Test
+    fun verifyPhase3B2B1080pStageParityOnDevice() = runBlocking {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val cacheExports = File(ctx.cacheDir, "frameforge_exports").apply { mkdirs() }
+        val portrait1080 = File(ctx.cacheDir, "test_1080_portrait_black.mp4")
+        assertTrue("Missing test_1080_portrait_black.mp4 in ${portrait1080.absolutePath}", portrait1080.exists())
+
+        val hw = testHardwareProfile()
+        val outW = 1920
+        val outH = 1080
+
+        val redCircleStrokes = buildList {
+            val cx = 960f
+            val cy = 540f
+            val radius = 160
+            for (dy in -radius..radius step 10) {
+                val halfSpan = kotlin.math.sqrt((radius * radius - dy * dy).coerceAtLeast(0).toDouble()).toFloat()
+                if (halfSpan >= 4f) {
+                    add(
+                        DrawingStroke(
+                            points = listOf(
+                                StrokePoint(cx - halfSpan, cy + dy, 1.0f),
+                                StrokePoint(cx + halfSpan, cy + dy, 1.0f)
+                            ),
+                            colorArgb = Color.RED,
+                            size = 20f,
+                            opacity = 1.0f,
+                            toolType = ToolType.PEN
+                        )
+                    )
+                }
+            }
+        }
+
+        val project1080 = AnimationProject(
+            projectType = ProjectType.DRAW,
+            canvasWidth = outW,
+            canvasHeight = outH,
+            fps = 24,
+            totalFrames = 48,
+            backgroundPreset = CanvasBackgroundPreset.PURE_WHITE,
+            backgroundColorArgb = CanvasBackgroundPreset.PURE_WHITE.colorArgb,
+            layers = listOf(AnimationLayer(id = "l1", name = "Ink", opacity = 1.0f)),
+            cels = (10..20).map { f -> DrawingCel(frameIndex = f, layerId = "l1", strokes = redCircleStrokes) },
+            videoTrack = VideoRotoscopingTrack(
+                isEnabled = true,
+                isUnderlay = true,
+                clips = listOf(
+                    A2VideoClip(
+                        id = "u_portrait_1080",
+                        title = "portrait_1080.mp4",
+                        startPct = 0f,
+                        endPct = 100f,
+                        sourceStartMs = 0L,
+                        sourceDurationMs = 3_000L,
+                        speed = 1.0f,
+                        isCustomVideo = true,
+                        videoUri = portrait1080.absolutePath
+                    )
+                )
+            )
+        )
+
+        val out1080 = File(cacheExports, "devtest_2b_1080p_draw_9x16_white.mp4")
+        val stats = Media3ExportEngine.exportDrawProjectWithUnderlay(
+            context = ctx,
+            project = project1080,
+            outputFile = out1080,
+            hardwareProfile = hw,
+            includeUnderlayAudio = false
+        )
+        assertTrue("1080p DRAW+Underlay export failed: $stats", stats.success)
+        assertTrue("Snapshot must release in finally", stats.snapshotReleasedInFinally)
+
+        val celLayerF15 = DrawingEngine.compositeFrame(
+            width = outW,
+            height = outH,
+            frameIndex = 15,
+            layers = project1080.layers,
+            cels = project1080.cels,
+            backgroundColor = Color.TRANSPARENT,
+            pdfTrack = null,
+            totalFrames = project1080.totalFrames,
+            videoTrack = null,
+            colorGradingState = ColorGradingState(),
+            context = null
+        )
+        val expectedF15 = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888).apply {
+            val canvas = Canvas(this)
+            canvas.drawColor(Color.WHITE)
+            val paint = Paint().apply { color = Color.BLACK }
+            val vp = com.example.frameforge.media.BackgroundPadGlEffect.computeFittedViewport(1080, 1920, outW, outH)
+            canvas.drawRect(vp[0].toFloat(), 0f, (vp[0] + vp[2]).toFloat(), outH.toFloat(), paint)
+            canvas.drawBitmap(celLayerF15, 0f, 0f, null)
+            if (!celLayerF15.isRecycled) celLayerF15.recycle()
+        }
+
+        val mmr = MediaMetadataRetriever()
+        val exportedF15 = try {
+            mmr.setDataSource(out1080.absolutePath)
+            mmr.getFrameAtTime(625_000L, MediaMetadataRetriever.OPTION_CLOSEST)
+        } finally {
+            mmr.release()
+        }
+        assertNotNull("Failed to extract 1080p Frame 15", exportedF15)
+
+        val totalPixels = outW * outH
+        val expPx = IntArray(totalPixels)
+        val actPx = IntArray(totalPixels)
+        expectedF15.getPixels(expPx, 0, outW, 0, 0, outW, outH)
+        exportedF15!!.getPixels(actPx, 0, outW, 0, 0, outW, outH)
+        expectedF15.recycle()
+        exportedF15.recycle()
+
+        var diffCount = 0
+        for (i in 0 until totalPixels) {
+            val pExp = expPx[i]
+            val pAct = actPx[i]
+            val dr = kotlin.math.abs(Color.red(pExp) - Color.red(pAct))
+            val dg = kotlin.math.abs(Color.green(pExp) - Color.green(pAct))
+            val db = kotlin.math.abs(Color.blue(pExp) - Color.blue(pAct))
+            if (dr > 20 || dg > 20 || db > 20) diffCount++
+        }
+        val diffRatio = diffCount.toFloat() / totalPixels.toFloat()
+        android.util.Log.i("Media3ExportDeviceTest", "1080p parity diffPct=${diffRatio * 100f}")
+        assertTrue("1080p Preview-vs-Export parity diff ${diffRatio * 100f}% exceeded 5%", diffRatio < 0.05f)
+    }
 }
