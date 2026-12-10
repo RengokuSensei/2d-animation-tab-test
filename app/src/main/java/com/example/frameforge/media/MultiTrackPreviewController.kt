@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Original FrameForge single-master-clock ExoPlayer multi-track controller.
 package com.example.frameforge.media
 
 import android.content.Context

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Adapted from videomator (https://git.naxod.com/luca/videomator, AGPL-3.0-only):
+// RIFF/WAVE header writer and patchSizes(); extended with writeSilenceWav() for Media3 gaps.
 package com.example.frameforge.audio
 
 import java.io.File

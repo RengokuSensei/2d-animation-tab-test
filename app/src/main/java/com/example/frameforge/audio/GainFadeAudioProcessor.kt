@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Original Media3 BaseAudioProcessor implementation; constant-power sin/cos ramp curve inspired by
+// klipp (https://github.com/Flabbjaxaren/klipp, GPL-3.0-only).
 package com.example.frameforge.audio
 
 import androidx.annotation.OptIn

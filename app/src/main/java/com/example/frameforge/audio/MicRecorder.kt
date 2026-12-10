@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Adapted from videomator (https://git.naxod.com/luca/videomator, AGPL-3.0-only):
+// 44.1 kHz 16-bit mono AudioRecord capture -> WAV with RMS level and elapsed time flows.
 package com.example.frameforge.audio
 
 import android.annotation.SuppressLint

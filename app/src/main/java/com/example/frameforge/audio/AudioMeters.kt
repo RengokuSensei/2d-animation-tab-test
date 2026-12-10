@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// MeterBallistics and stereo meter bar design adapted from klipp (https://github.com/Flabbjaxaren/klipp,
+// GPL-3.0-only), combined under GPL-3.0 Section 13 / AGPL-3.0 Section 13.
 package com.example.frameforge.audio
 
 import androidx.annotation.OptIn

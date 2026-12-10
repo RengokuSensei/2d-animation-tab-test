@@ -12,6 +12,9 @@ Copyright 2026 The AbsentMotion authors
 
 Based on AbsentMotion by the AbsentMotion authors,
 https://github.com/Comett1225/AbsentMotion
+Adapted/inspired modules: ProbeGuard (startup crash guard), GpuAndCodecProbe
+(hardware capability scanning), ThermalAndStallMonitor, and VideoEditorScreen
+landscape workspace shell.
 
 Anyone who redistributes AbsentMotion or builds on it must keep this NOTICE
 file and show the credit above where their app lists licences or credits.
@@ -22,12 +25,18 @@ Klipp
 https://github.com/Flabbjaxaren/klipp
 Licensed under GPL-3.0-only; combined under GPL-3.0 Section 13 / AGPL-3.0
 Section 13 with this AGPL-3.0 application.
+Adapted/inspired modules: AudioMeters.kt (MeterBallistics & stereo dBFS meter bar),
+GainFadeAudioProcessor.kt (constant-power sin/cos ramp curves),
+GpuAndCodecProbe.kt (decoder concurrency/calibration concepts), and
+ThermalAndStallMonitor.kt (API 30+ ApplicationExitInfo crash tombstones).
 
 3. Videomator (GNU Affero General Public License v3.0)
 --------------------------------------------------------------------------------
 Videomator
 https://git.naxod.com/luca/videomator
 Licensed under AGPL-3.0-only.
+Adapted modules: WavHeader.kt (RIFF/WAVE header writer & patchSizes),
+MicRecorder.kt (44.1 kHz AudioRecord WAV capture), and WaveformPeaks.fromPcm().
 
 4. ImageToolbox (Apache License 2.0)
 --------------------------------------------------------------------------------

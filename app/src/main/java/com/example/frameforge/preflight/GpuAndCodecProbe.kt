@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Inspired by AbsentMotion (https://github.com/Comett1225/AbsentMotion, Apache-2.0) and
+// klipp (https://github.com/Flabbjaxaren/klipp, GPL-3.0-only) preflight capability scanning.
 package com.example.frameforge.preflight
 
 import android.app.ActivityManager

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// WaveformPeaks.fromPcm() adapted from videomator (https://git.naxod.com/luca/videomator, AGPL-3.0-only);
+// streaming WAV and MediaExtractor/MediaCodec extractors are original FrameForge implementations.
 package com.example.frameforge.audio
 
 import android.media.MediaCodec
