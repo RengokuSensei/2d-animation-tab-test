@@ -13,7 +13,7 @@ import androidx.compose.ui.platform.LocalContext
 import com.example.frameforge.model.ProjectType
 import com.example.frameforge.preflight.HardwareDiagnosticsBridge
 import com.example.frameforge.preflight.HardwareDiagnosticsDialog
-import com.example.frameforge.ui.a2.A2StudioScreen
+import com.example.frameforge.ui.painting.PaintingStudioScreen
 import com.example.frameforge.ui.videoeditor.VideoEditorScreen
 import com.example.frameforge.viewmodel.StudioViewModel
 
@@ -95,9 +95,8 @@ fun HomeNavHost(
         }
 
         HomeScreenRoute.STUDIO_DRAW -> {
-            A2StudioScreen(
+            PaintingStudioScreen(
                 viewModel = viewModel,
-                isVideoWorkspace = false,
                 onNavigateHome = {
                     route = HomeScreenRoute.HOME
                     refreshSignal++
