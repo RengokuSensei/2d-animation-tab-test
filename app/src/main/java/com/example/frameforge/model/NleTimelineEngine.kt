@@ -1,5 +1,6 @@
 package com.example.frameforge.model
 
+import com.example.frameforge.motion.MotionKeyframeEngine
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.roundToLong
@@ -135,13 +136,15 @@ object NleTimelineEngine {
             (firstDur * clip.speed.coerceIn(0.25f, 4f)).roundToLong()
         } else 0L
 
-        val firstClip = clip.copy(durationMs = firstDur)
+        val (leftKfs, rightKfs) = MotionKeyframeEngine.splitKeyframes(clip, splitMs)
+        val firstClip = clip.copy(durationMs = firstDur, transformKeyframes = leftKfs)
         val secondClip = clip.copy(
             id = java.util.UUID.randomUUID().toString(),
             title = if (clip.title.endsWith("_B")) clip.title else "${clip.title.substringBeforeLast('.')}_B",
             timelineStartMs = splitMs,
             durationMs = secondDur,
-            sourceStartMs = clip.sourceStartMs + sourceAdvanceMs
+            sourceStartMs = clip.sourceStartMs + sourceAdvanceMs,
+            transformKeyframes = rightKfs
         )
 
         val updatedTracks = base.videoTracks.map { t ->
@@ -184,7 +187,12 @@ object NleTimelineEngine {
         val updatedClip = clip.copy(
             timelineStartMs = finalStart,
             durationMs = finalDuration,
-            sourceStartMs = newSourceStart
+            sourceStartMs = newSourceStart,
+            transformKeyframes = MotionKeyframeEngine.rebaseKeyframesOnTrimIn(
+                keyframes = clip.transformKeyframes,
+                deltaTimelineMs = finalStart - clip.timelineStartMs,
+                newDurationMs = finalDuration
+            )
         )
         return replaceClip(base, track.id, updatedClip)
     }
@@ -210,7 +218,14 @@ object NleTimelineEngine {
         }
         val maxEnd = minOf(nextStart, maxBySource).coerceAtLeast(minEnd)
         val finalEnd = newTimelineEndMs.coerceIn(minEnd, maxEnd)
-        val updatedClip = clip.copy(durationMs = (finalEnd - clip.timelineStartMs).coerceAtLeast(MIN_CLIP_DURATION_MS))
+        val finalDuration = (finalEnd - clip.timelineStartMs).coerceAtLeast(MIN_CLIP_DURATION_MS)
+        val updatedClip = clip.copy(
+            durationMs = finalDuration,
+            transformKeyframes = MotionKeyframeEngine.clampKeyframesOnTrimOut(
+                keyframes = clip.transformKeyframes,
+                newDurationMs = finalDuration
+            )
+        )
         return replaceClip(base, track.id, updatedClip)
     }
 

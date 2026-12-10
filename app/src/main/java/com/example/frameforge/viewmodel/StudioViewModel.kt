@@ -19,6 +19,7 @@ import com.example.frameforge.export.ProjectMediaStore
 import com.example.frameforge.export.ProjectStorage
 import com.example.frameforge.log.AppLogger
 import com.example.frameforge.model.SymmetryMode
+import com.example.frameforge.motion.MotionKeyframeController
 import com.example.frameforge.painting.PaintingController
 import com.example.frameforge.model.A2VideoClip
 import com.example.frameforge.model.NleAudioClip
@@ -415,6 +416,12 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     // Focused UI-3 Painting & Cel-Delta History Controller
     val paintingController = PaintingController()
+    val motionController = MotionKeyframeController(
+        getProject = { _project.value },
+        setProject = { _project.value = it },
+        pushHistory = { pushHistory() },
+        showStatus = { showStatus(it) }
+    )
     val canUndoFlow: StateFlow<Boolean> = paintingController.canUndo
     val canRedoFlow: StateFlow<Boolean> = paintingController.canRedo
 
@@ -3186,7 +3193,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun updateNleClipTransform(clipId: String, transform: NleTransform) {
-        _project.value = NleTimelineEngine.updateClipTransform(_project.value, clipId, transform)
+        motionController.updateTransformAtPlayhead(clipId, _timelinePositionMs.value, transform)
     }
 
     fun captureNleHistoryCheckpoint() {

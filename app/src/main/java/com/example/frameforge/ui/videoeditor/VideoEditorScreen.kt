@@ -57,6 +57,7 @@ import com.example.frameforge.media.MultiTrackPreviewController
 import com.example.frameforge.media.PreviewQualityMode
 import com.example.frameforge.model.NleTimelineEngine
 import com.example.frameforge.model.ProjectType
+import com.example.frameforge.motion.MotionKeyframeEngine
 import com.example.frameforge.preflight.HardwareDiagnosticsDialog
 import com.example.frameforge.ui.theme.StudioHairlineHorizontal
 import com.example.frameforge.ui.theme.StudioHairlineVertical
@@ -413,7 +414,17 @@ fun VideoEditorScreen(
                                     viewModel.deleteNleClip(ripple = false)
                                 }
                             },
-                            onToggleLoop = { isLooping = !isLooping }
+                            onToggleLoop = { isLooping = !isLooping },
+                            hasSelectedVisualClip = selectedMatch?.second != null,
+                            hasKeyframeAtPlayhead = selectedMatch?.second?.let { clip ->
+                                MotionKeyframeEngine.findKeyframeAtOrNear(clip, timelineMs) != null
+                            } ?: false,
+                            onToggleKeyframeAtPlayhead = {
+                                selectedMatch?.second?.id?.let { id ->
+                                    isPlaying = false
+                                    viewModel.motionController.toggleKeyframeAtPlayhead(id, timelineMs)
+                                }
+                            }
                         )
                         StudioHairlineHorizontal()
 
@@ -464,6 +475,7 @@ fun VideoEditorScreen(
                     VideoEditorRightSide(
                         activeTab = activeDrawerTab,
                         project = project,
+                        timelineMs = timelineMs,
                         selectedTrack = selectedMatch?.first,
                         selectedClip = selectedMatch?.second,
                         selectedAudioTrack = selectedAudioMatch?.first,
@@ -508,7 +520,21 @@ fun VideoEditorScreen(
                             viewModel.updateAudioClipParams(id, g, fi, fo, spd)
                         },
                         onSplitAudioClip = { id -> viewModel.splitSelectedAudioClip(id) },
-                        onDeleteAudioClip = { id -> viewModel.deleteAudioClip(id, ripple = false) }
+                        onDeleteAudioClip = { id -> viewModel.deleteAudioClip(id, ripple = false) },
+                        onJumpToTimelineMs = { ms ->
+                            isPlaying = false
+                            viewModel.setTimelinePositionMs(ms)
+                        },
+                        onToggleKeyframeAtPlayhead = { id ->
+                            isPlaying = false
+                            viewModel.motionController.toggleKeyframeAtPlayhead(id, timelineMs)
+                        },
+                        onClearAllKeyframes = { id ->
+                            viewModel.motionController.clearClipKeyframes(id, timelineMs)
+                        },
+                        onUpdateSegmentCurve = { id, offMs, preset, x1, y1, x2, y2 ->
+                            viewModel.motionController.updateSegmentCurve(id, offMs, preset, x1, y1, x2, y2)
+                        }
                     )
                 }
             }

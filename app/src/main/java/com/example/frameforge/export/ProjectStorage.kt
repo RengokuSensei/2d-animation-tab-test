@@ -650,6 +650,30 @@ class ProjectStorage(private val context: Context) {
                         put("animated", clip.animated)
                         put("frameRate", clip.frameRate)
                         put("keyframeTrackId", clip.keyframeTrackId ?: "")
+                        if (clip.transformKeyframes.isNotEmpty()) {
+                            val kfArr = JSONArray()
+                            clip.transformKeyframes.forEach { kf ->
+                                kfArr.put(JSONObject().apply {
+                                    put("timeOffsetMs", kf.timeOffsetMs)
+                                    put("easing", kf.easing.name)
+                                    put("bx1", kf.bezierX1.toDouble())
+                                    put("by1", kf.bezierY1.toDouble())
+                                    put("bx2", kf.bezierX2.toDouble())
+                                    put("by2", kf.bezierY2.toDouble())
+                                    put("transform", JSONObject().apply {
+                                        put("xPct", kf.transform.xPct.toDouble())
+                                        put("yPct", kf.transform.yPct.toDouble())
+                                        put("scaleX", kf.transform.scaleX.toDouble())
+                                        put("scaleY", kf.transform.scaleY.toDouble())
+                                        put("rotationDeg", kf.transform.rotationDeg.toDouble())
+                                        put("opacity", kf.transform.opacity.toDouble())
+                                        put("flipH", kf.transform.flipH)
+                                        put("flipV", kf.transform.flipV)
+                                    })
+                                })
+                            }
+                            put("transformKeyframes", kfArr)
+                        }
                         put("transform", JSONObject().apply {
                             put("xPct", clip.transform.xPct.toDouble())
                             put("yPct", clip.transform.yPct.toDouble())
@@ -1053,6 +1077,46 @@ class ProjectStorage(private val context: Context) {
                         } else {
                             NleTransform()
                         }
+                        val parsedKfs = mutableListOf<com.example.frameforge.model.NleTransformKeyframe>()
+                        val kfArr = cObj.optJSONArray("transformKeyframes")
+                        if (kfArr != null) {
+                            for (kIdx in 0 until kfArr.length()) {
+                                val kObj = kfArr.optJSONObject(kIdx) ?: continue
+                                val easeName = kObj.optString(
+                                    "easing",
+                                    com.example.frameforge.model.MotionEasingPreset.EASE_IN_OUT.name
+                                )
+                                val preset = try {
+                                    com.example.frameforge.model.MotionEasingPreset.valueOf(easeName)
+                                } catch (_: Exception) {
+                                    com.example.frameforge.model.MotionEasingPreset.EASE_IN_OUT
+                                }
+                                val ktObj = kObj.optJSONObject("transform")
+                                val kTr = if (ktObj != null) {
+                                    NleTransform(
+                                        xPct = ktObj.optDouble("xPct", 0.5).toFloat(),
+                                        yPct = ktObj.optDouble("yPct", 0.5).toFloat(),
+                                        scaleX = ktObj.optDouble("scaleX", 1.0).toFloat(),
+                                        scaleY = ktObj.optDouble("scaleY", 1.0).toFloat(),
+                                        rotationDeg = ktObj.optDouble("rotationDeg", 0.0).toFloat(),
+                                        opacity = ktObj.optDouble("opacity", 1.0).toFloat(),
+                                        flipH = ktObj.optBoolean("flipH", false),
+                                        flipV = ktObj.optBoolean("flipV", false)
+                                    )
+                                } else tr
+                                parsedKfs.add(
+                                    com.example.frameforge.model.NleTransformKeyframe(
+                                        timeOffsetMs = kObj.optLong("timeOffsetMs", 0L).coerceAtLeast(0L),
+                                        transform = kTr,
+                                        easing = preset,
+                                        bezierX1 = kObj.optDouble("bx1", preset.cx1.toDouble()).toFloat(),
+                                        bezierY1 = kObj.optDouble("by1", preset.cy1.toDouble()).toFloat(),
+                                        bezierX2 = kObj.optDouble("bx2", preset.cx2.toDouble()).toFloat(),
+                                        bezierY2 = kObj.optDouble("by2", preset.cy2.toDouble()).toFloat()
+                                    )
+                                )
+                            }
+                        }
                         parsedClips.add(
                             NleVisualClip(
                                 id = cObj.optString("id", java.util.UUID.randomUUID().toString()),
@@ -1069,7 +1133,8 @@ class ProjectStorage(private val context: Context) {
                                 animated = cObj.optBoolean("animated", false),
                                 frameRate = cObj.optInt("frameRate", 24),
                                 transform = tr,
-                                keyframeTrackId = cObj.optString("keyframeTrackId", "").ifEmpty { null }
+                                keyframeTrackId = cObj.optString("keyframeTrackId", "").ifEmpty { null },
+                                transformKeyframes = parsedKfs.sortedBy { it.timeOffsetMs }
                             )
                         )
                     }

@@ -61,6 +61,7 @@ import androidx.compose.ui.unit.sp
 import com.example.frameforge.export.SavedProjectSummary
 import com.example.frameforge.media.PreviewQualityMode
 import com.example.frameforge.model.AnimationProject
+import com.example.frameforge.model.MotionEasingPreset
 import com.example.frameforge.model.NleAudioClip
 import com.example.frameforge.model.NleAudioTrack
 import com.example.frameforge.model.NleTimelineEngine
@@ -68,6 +69,8 @@ import com.example.frameforge.model.NleTransform
 import com.example.frameforge.model.NleVideoTrack
 import com.example.frameforge.model.NleVisualClip
 import com.example.frameforge.model.VisualClipKind
+import com.example.frameforge.motion.MotionKeyframeEngine
+import com.example.frameforge.motion.MotionKeyframeInspectorSection
 import com.example.frameforge.ui.theme.StudioHairlineHorizontal
 import com.example.frameforge.ui.theme.StudioTheme
 import androidx.compose.ui.draw.alpha
@@ -339,6 +342,7 @@ private fun LeftRailToolButton(
 fun VideoEditorRightSide(
     activeTab: VideoDrawerTab?,
     project: AnimationProject,
+    timelineMs: Long = 0L,
     selectedTrack: NleVideoTrack?,
     selectedClip: NleVisualClip?,
     selectedAudioTrack: NleAudioTrack?,
@@ -371,7 +375,11 @@ fun VideoEditorRightSide(
     onBeginAudioEdit: () -> Unit,
     onUpdateAudioClipParams: (String, Float?, Long?, Long?, Float?) -> Unit,
     onSplitAudioClip: (String) -> Unit,
-    onDeleteAudioClip: (String) -> Unit
+    onDeleteAudioClip: (String) -> Unit,
+    onJumpToTimelineMs: (Long) -> Unit = {},
+    onToggleKeyframeAtPlayhead: (String) -> Unit = {},
+    onClearAllKeyframes: (String) -> Unit = {},
+    onUpdateSegmentCurve: (String, Long, MotionEasingPreset, Float, Float, Float, Float) -> Unit = { _, _, _, _, _, _, _ -> }
 ) {
     Row(modifier = Modifier.fillMaxHeight()) {
         if (activeTab != null) {
@@ -451,6 +459,7 @@ fun VideoEditorRightSide(
                             onImportImageSticker = onImportImageSticker
                         )
                         VideoDrawerTab.INSPECT -> InspectorDrawerContent(
+                            timelineMs = timelineMs,
                             selectedTrack = selectedTrack,
                             selectedClip = selectedClip,
                             selectedAudioTrack = selectedAudioTrack,
@@ -463,7 +472,11 @@ fun VideoEditorRightSide(
                             onBeginAudioEdit = onBeginAudioEdit,
                             onUpdateAudioClipParams = onUpdateAudioClipParams,
                             onSplitAudioClip = onSplitAudioClip,
-                            onDeleteAudioClip = onDeleteAudioClip
+                            onDeleteAudioClip = onDeleteAudioClip,
+                            onJumpToTimelineMs = onJumpToTimelineMs,
+                            onToggleKeyframeAtPlayhead = onToggleKeyframeAtPlayhead,
+                            onClearAllKeyframes = onClearAllKeyframes,
+                            onUpdateSegmentCurve = onUpdateSegmentCurve
                         )
                     }
                 }
@@ -915,6 +928,7 @@ private fun AudioClipInspectorBlock(
 
 @Composable
 private fun InspectorDrawerContent(
+    timelineMs: Long = 0L,
     selectedTrack: NleVideoTrack?,
     selectedClip: NleVisualClip?,
     selectedAudioTrack: NleAudioTrack?,
@@ -927,7 +941,11 @@ private fun InspectorDrawerContent(
     onBeginAudioEdit: () -> Unit,
     onUpdateAudioClipParams: (String, Float?, Long?, Long?, Float?) -> Unit,
     onSplitAudioClip: (String) -> Unit,
-    onDeleteAudioClip: (String) -> Unit
+    onDeleteAudioClip: (String) -> Unit,
+    onJumpToTimelineMs: (Long) -> Unit = {},
+    onToggleKeyframeAtPlayhead: (String) -> Unit = {},
+    onClearAllKeyframes: (String) -> Unit = {},
+    onUpdateSegmentCurve: (String, Long, MotionEasingPreset, Float, Float, Float, Float) -> Unit = { _, _, _, _, _, _, _ -> }
 ) {
     if (selectedClip == null && selectedAudioClip != null) {
         AudioClipInspectorBlock(
@@ -981,7 +999,19 @@ private fun InspectorDrawerContent(
         }
     }
 
-    val tr = selectedClip.transform
+    MotionKeyframeInspectorSection(
+        clip = selectedClip,
+        timelineMs = timelineMs,
+        onToggleKeyframeAtPlayhead = { onToggleKeyframeAtPlayhead(selectedClip.id) },
+        onJumpToTimelineMs = onJumpToTimelineMs,
+        onClearAllKeyframes = { onClearAllKeyframes(selectedClip.id) },
+        onBeginCurveEdit = onBeginTransform,
+        onUpdateSegmentCurve = { offsetMs, preset, x1, y1, x2, y2 ->
+            onUpdateSegmentCurve(selectedClip.id, offsetMs, preset, x1, y1, x2, y2)
+        }
+    )
+
+    val tr = MotionKeyframeEngine.evaluateTransformAt(selectedClip, timelineMs)
     InspectorSliderRow("Position X", "${(tr.xPct * 100).roundToInt()}%", tr.xPct, 0f..1f) { v ->
         onBeginTransform()
         onUpdateTransform(selectedClip.id, tr.copy(xPct = v))

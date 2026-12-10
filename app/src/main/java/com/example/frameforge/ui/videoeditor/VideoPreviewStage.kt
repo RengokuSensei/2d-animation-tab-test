@@ -64,6 +64,7 @@ import com.example.frameforge.model.NleTransform
 import com.example.frameforge.model.NleVideoTrack
 import com.example.frameforge.model.NleVisualClip
 import com.example.frameforge.model.VisualClipKind
+import com.example.frameforge.motion.MotionKeyframeEngine
 import com.example.frameforge.ui.theme.CheckerboardSwatchCanvas
 import com.example.frameforge.ui.theme.StudioTheme
 import kotlinx.coroutines.Dispatchers
@@ -165,6 +166,7 @@ fun VideoPreviewStage(
                     VideoTrackSurfaceItem(
                         track = track,
                         slot = slot,
+                        timelineMs = timelineMs,
                         stageWidthPx = fitWpx,
                         stageHeightPx = fitHpx,
                         previewController = previewController
@@ -177,6 +179,7 @@ fun VideoPreviewStage(
                 StickerStageLayer(
                     track = track,
                     clip = clip,
+                    timelineMs = timelineMs,
                     stageWidthPx = fitWpx,
                     stageHeightPx = fitHpx,
                     isSelected = clip.id == selectedClipId,
@@ -198,8 +201,14 @@ fun VideoPreviewStage(
         val statusText = buildString {
             append("${(stageZoom * 100).roundToInt()}%")
             append(" · ${project.canvasWidth}×${project.canvasHeight}")
-            if (activeSelectedClip?.kind == VisualClipKind.DRAWING_STICKER) {
-                append(" · Sticker ${activeSelectedClip.transform.rotationDeg.roundToInt()}°")
+            if (activeSelectedClip != null) {
+                val activeTr = MotionKeyframeEngine.evaluateTransformAt(activeSelectedClip, timelineMs)
+                if (activeSelectedClip.transformKeyframes.isNotEmpty()) {
+                    append(" · ◆${activeSelectedClip.transformKeyframes.size}")
+                }
+                if (activeSelectedClip.kind == VisualClipKind.DRAWING_STICKER) {
+                    append(" · Sticker ${activeTr.rotationDeg.roundToInt()}°")
+                }
             }
         }
         Box(
@@ -253,12 +262,13 @@ fun VideoPreviewStage(
 private fun VideoTrackSurfaceItem(
     track: NleVideoTrack,
     slot: TrackRenderSlotState,
+    timelineMs: Long,
     stageWidthPx: Int,
     stageHeightPx: Int,
     previewController: MultiTrackPreviewController
 ) {
     val clip = slot.activeClip ?: return
-    val tr = clip.transform
+    val tr = MotionKeyframeEngine.evaluateTransformAt(clip, timelineMs)
     val effectiveAlpha = (tr.opacity * track.opacity).coerceIn(0f, 1f)
     val backupBmp = slot.frozenBitmap?.takeIf { !it.isRecycled }
     val natW = (slot.videoSize?.first ?: backupBmp?.width ?: stageWidthPx).coerceAtLeast(1)
@@ -325,6 +335,7 @@ private fun VideoTrackSurfaceItem(
 private fun StickerStageLayer(
     track: NleVideoTrack,
     clip: NleVisualClip,
+    timelineMs: Long,
     stageWidthPx: Int,
     stageHeightPx: Int,
     isSelected: Boolean,
@@ -342,7 +353,7 @@ private fun StickerStageLayer(
         }
     }
     val stickerBmp = bmp ?: return
-    val tr = clip.transform
+    val tr = MotionKeyframeEngine.evaluateTransformAt(clip, timelineMs)
     val (baseW, baseH) = computeFittedSize(stickerBmp.width, stickerBmp.height, stageWidthPx, stageHeightPx)
     val drawW = (baseW * tr.scaleX).coerceAtLeast(24f)
     val drawH = (baseH * tr.scaleY).coerceAtLeast(24f)

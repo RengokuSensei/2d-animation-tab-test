@@ -949,4 +949,191 @@ class Media3ExportDeviceTest {
             mmr.release()
         }
     }
+
+    @Test
+    fun verifyDay4KeyframePreviewVsExport1080pParityOnDevice() = runBlocking {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val cacheExports = File(ctx.cacheDir, "frameforge_exports").apply { mkdirs() }
+        val blue1080 = File(ctx.cacheDir, "test_1080_blue.mp4")
+        assertTrue("Missing test_1080_blue.mp4 in ${blue1080.absolutePath}", blue1080.exists())
+
+        val hw = testHardwareProfile()
+        val projectId = "day4-device-1080p-keyframes"
+
+        val redSquare = Bitmap.createBitmap(400, 400, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(Color.RED)
+        }
+        val stickerFile = com.example.frameforge.export.ProjectMediaStore.persistStickerBitmap(
+            context = ctx,
+            projectId = projectId,
+            stickerId = "day4_anim_red_sq",
+            bitmap = redSquare
+        )
+        redSquare.recycle()
+        assertNotNull("Day 4 sticker PNG must persist", stickerFile)
+
+        // V1: Animated blue 1080p video moving across bottom row (yPct = 0.72) Left -> Right while fading
+        val vClip = com.example.frameforge.model.NleVisualClip(
+            id = "day4_v1_anim",
+            kind = com.example.frameforge.model.VisualClipKind.VIDEO,
+            title = "blue_1080_anim.mp4",
+            timelineStartMs = 0L,
+            durationMs = 3_000L,
+            sourceStartMs = 0L,
+            sourceDurationMs = 3_000L,
+            speed = 1.0f,
+            sourceUri = blue1080.absolutePath,
+            transformKeyframes = listOf(
+                com.example.frameforge.model.NleTransformKeyframe(
+                    timeOffsetMs = 0L,
+                    transform = com.example.frameforge.model.NleTransform(
+                        xPct = 0.25f,
+                        yPct = 0.72f,
+                        scaleX = 0.35f,
+                        scaleY = 0.35f,
+                        rotationDeg = 0f,
+                        opacity = 1.0f
+                    ),
+                    easing = com.example.frameforge.model.MotionEasingPreset.LINEAR
+                ),
+                com.example.frameforge.model.NleTransformKeyframe(
+                    timeOffsetMs = 2_800L,
+                    transform = com.example.frameforge.model.NleTransform(
+                        xPct = 0.75f,
+                        yPct = 0.72f,
+                        scaleX = 0.35f,
+                        scaleY = 0.35f,
+                        rotationDeg = 30f,
+                        opacity = 0.50f
+                    ),
+                    easing = com.example.frameforge.model.MotionEasingPreset.LINEAR
+                )
+            )
+        )
+
+        // V2: Animated red sticker moving across top row (yPct = 0.25) Right -> Left via EASE_IN_OUT
+        val sClip = com.example.frameforge.model.NleVisualClip(
+            id = "day4_st_anim",
+            kind = com.example.frameforge.model.VisualClipKind.DRAWING_STICKER,
+            title = "Animated Red Sticker",
+            timelineStartMs = 0L,
+            durationMs = 3_000L,
+            sourceUri = stickerFile!!.absolutePath,
+            transformKeyframes = listOf(
+                com.example.frameforge.model.NleTransformKeyframe(
+                    timeOffsetMs = 0L,
+                    transform = com.example.frameforge.model.NleTransform(
+                        xPct = 0.78f,
+                        yPct = 0.25f,
+                        scaleX = 0.28f,
+                        scaleY = 0.28f,
+                        rotationDeg = 0f,
+                        opacity = 1.0f
+                    ),
+                    easing = com.example.frameforge.model.MotionEasingPreset.EASE_IN_OUT
+                ),
+                com.example.frameforge.model.NleTransformKeyframe(
+                    timeOffsetMs = 2_800L,
+                    transform = com.example.frameforge.model.NleTransform(
+                        xPct = 0.22f,
+                        yPct = 0.25f,
+                        scaleX = 0.28f,
+                        scaleY = 0.28f,
+                        rotationDeg = -45f,
+                        opacity = 0.50f
+                    ),
+                    easing = com.example.frameforge.model.MotionEasingPreset.EASE_IN_OUT
+                )
+            )
+        )
+
+        val proj = AnimationProject(
+            id = projectId,
+            schemaVersion = 3,
+            projectType = ProjectType.VIDEO,
+            canvasWidth = 1920,
+            canvasHeight = 1080,
+            fps = 24,
+            totalFrames = 72,
+            videoTracks = listOf(
+                com.example.frameforge.model.NleVideoTrack(
+                    id = "track_v1",
+                    name = "V1",
+                    zOrder = 0,
+                    clips = listOf(vClip)
+                ),
+                com.example.frameforge.model.NleVideoTrack(
+                    id = "track_v2",
+                    name = "V2",
+                    zOrder = 1,
+                    clips = listOf(sClip)
+                )
+            )
+        )
+
+        val outFile = File(cacheExports, "devtest_day4_1080p_keyframes.mp4")
+        val ok = Media3ExportEngine.exportVideoProject(ctx, proj, outFile, hw)
+        assertTrue("Day 4 1080p keyframe export failed", ok)
+        assertTrue("Day 4 exported MP4 too small", outFile.length() > 15_000L)
+
+        val mmr = MediaMetadataRetriever()
+        val videoBlueByTs = mutableMapOf<Long, Int>()
+        val stickerRedByTs = mutableMapOf<Long, Int>()
+        try {
+            mmr.setDataSource(outFile.absolutePath)
+            assertTrue("Expected HAS_VIDEO=yes", mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO) == "yes")
+
+            val timestampsMs = listOf(250L, 1_400L, 2_550L)
+            for (tMs in timestampsMs) {
+                val frame = mmr.getFrameAtTime(tMs * 1_000L, MediaMetadataRetriever.OPTION_CLOSEST)
+                assertNotNull("Expected frame at ${tMs}ms", frame)
+                assertTrue("Expected 1920x1080 frame", frame!!.width == 1920 && frame.height == 1080)
+
+                val vTr = com.example.frameforge.motion.MotionKeyframeEngine.evaluateTransformAt(vClip, tMs)
+                val vx = (1920 * vTr.xPct).toInt().coerceIn(0, 1919)
+                val vy = (1080 * vTr.yPct).toInt().coerceIn(0, 1079)
+                val pV = frame.getPixel(vx, vy)
+                assertTrue(
+                    "Expected BLUE animated V1 pixel at ${tMs}ms ($vx,$vy), got rgb(${Color.red(pV)},${Color.green(pV)},${Color.blue(pV)})",
+                    Color.blue(pV) > Color.red(pV) + 50
+                )
+                videoBlueByTs[tMs] = Color.blue(pV)
+
+                val sTr = com.example.frameforge.motion.MotionKeyframeEngine.evaluateTransformAt(sClip, tMs)
+                val sx = (1920 * sTr.xPct).toInt().coerceIn(0, 1919)
+                val sy = (1080 * sTr.yPct).toInt().coerceIn(0, 1079)
+                val pS = frame.getPixel(sx, sy)
+                assertTrue(
+                    "Expected RED animated sticker pixel at ${tMs}ms ($sx,$sy), got rgb(${Color.red(pS)},${Color.green(pS)},${Color.blue(pS)})",
+                    Color.red(pS) > Color.blue(pS) + 50
+                )
+                stickerRedByTs[tMs] = Color.red(pS)
+
+                // Verify opposite sides remain dark background (proving scale + translation track cleanly)
+                if (tMs == 250L) {
+                    val emptyRightVideo = frame.getPixel(1680, vy)
+                    val emptyLeftSticker = frame.getPixel(240, sy)
+                    assertTrue("Right of V1 should be black at 250ms, got #${Integer.toHexString(emptyRightVideo)}", Color.blue(emptyRightVideo) < 40)
+                    assertTrue("Left of Sticker should be black at 250ms, got #${Integer.toHexString(emptyLeftSticker)}", Color.red(emptyLeftSticker) < 40)
+                } else if (tMs == 2_550L) {
+                    val emptyLeftVideo = frame.getPixel(240, vy)
+                    val emptyRightSticker = frame.getPixel(1680, sy)
+                    assertTrue("Left of V1 should be black at 2550ms, got #${Integer.toHexString(emptyLeftVideo)}", Color.blue(emptyLeftVideo) < 40)
+                    assertTrue("Right of Sticker should be black at 2550ms, got #${Integer.toHexString(emptyRightSticker)}", Color.red(emptyRightSticker) < 40)
+                }
+                frame.recycle()
+            }
+
+            assertTrue(
+                "Expected V1 animated opacity decay from 250ms (${videoBlueByTs[250L]}) to 2550ms (${videoBlueByTs[2550L]})",
+                videoBlueByTs[250L]!! > videoBlueByTs[2_550L]!! + 30
+            )
+            assertTrue(
+                "Expected Sticker animated opacity decay from 250ms (${stickerRedByTs[250L]}) to 2550ms (${stickerRedByTs[2550L]})",
+                stickerRedByTs[250L]!! > stickerRedByTs[2_550L]!! + 30
+            )
+        } finally {
+            mmr.release()
+        }
+    }
 }

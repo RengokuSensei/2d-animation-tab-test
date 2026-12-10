@@ -35,6 +35,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Diamond
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FastRewind
 import androidx.compose.material.icons.filled.Lock
@@ -116,6 +117,9 @@ fun VideoTransportBar(
     onSplitAtPlayhead: () -> Unit,
     onDeleteSelected: () -> Unit,
     onToggleLoop: () -> Unit,
+    hasSelectedVisualClip: Boolean = false,
+    hasKeyframeAtPlayhead: Boolean = false,
+    onToggleKeyframeAtPlayhead: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val currentFrameIdx = ((timelineMs * fps.coerceAtLeast(1)) / 1_000L).toInt()
@@ -193,6 +197,23 @@ fun VideoTransportBar(
             ) {
                 Icon(Icons.Default.ContentCut, contentDescription = "Split", tint = StudioTheme.TextPrimary, modifier = Modifier.size(14.dp))
                 Text("Split", color = StudioTheme.TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+            }
+
+            IconButton(
+                onClick = onToggleKeyframeAtPlayhead,
+                enabled = hasSelectedVisualClip,
+                modifier = Modifier.size(34.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Diamond,
+                    contentDescription = if (hasKeyframeAtPlayhead) "Remove Keyframe" else "Add Keyframe",
+                    tint = when {
+                        !hasSelectedVisualClip -> StudioTheme.TextMuted.copy(alpha = 0.4f)
+                        hasKeyframeAtPlayhead -> StudioTheme.WarnAmber
+                        else -> StudioTheme.TextSecondary
+                    },
+                    modifier = Modifier.size(16.dp)
+                )
             }
 
             IconButton(
@@ -868,6 +889,20 @@ private fun TrackLaneRow(
                                 .padding(horizontal = 4.dp, vertical = 1.dp)
                         )
                     }
+                }
+
+                // Day 4 Transform Keyframe Diamonds (◆) plotted along clip duration
+                clip.transformKeyframes.forEach { kf ->
+                    val kfXdp = with(LocalDensity.current) { (kf.timeOffsetMs * pxPerMs).toDp() }
+                    Icon(
+                        imageVector = Icons.Default.Diamond,
+                        contentDescription = null,
+                        tint = StudioTheme.WarnAmber,
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .offset(x = (kfXdp - 6.dp).coerceAtLeast(2.dp), y = (-3).dp)
+                            .size(11.dp)
+                    )
                 }
 
                 // Left & Right Pill Trim Handles when selected

@@ -50,6 +50,25 @@ enum class EasingCurve(val label: String) {
     ANTICIPATION("Anticipation")
 }
 
+/**
+ * Day 4: Cubic-Bezier easing presets for Video Editor clip & sticker transform keyframes.
+ */
+enum class MotionEasingPreset(
+    val label: String,
+    val cx1: Float,
+    val cy1: Float,
+    val cx2: Float,
+    val cy2: Float
+) {
+    LINEAR("Linear", 0.0f, 0.0f, 1.0f, 1.0f),
+    EASE_IN("Ease In", 0.42f, 0.0f, 1.0f, 1.0f),
+    EASE_OUT("Ease Out", 0.0f, 0.0f, 0.58f, 1.0f),
+    EASE_IN_OUT("In-Out", 0.42f, 0.0f, 0.58f, 1.0f),
+    FAST_OUT_SLOW("Snappy", 0.22f, 1.0f, 0.36f, 1.0f),
+    OVERSHOOT("Overshoot", 0.34f, 1.45f, 0.64f, 1.0f),
+    CUSTOM("Custom", 0.42f, 0.0f, 0.58f, 1.0f)
+}
+
 data class TransformKeyframe(
     val frameIndex: Int,
     val translationX: Float = 0f,
@@ -131,6 +150,16 @@ data class NleTransform(
     val flipV: Boolean = false
 )
 
+data class NleTransformKeyframe(
+    val timeOffsetMs: Long,
+    val transform: NleTransform = NleTransform(),
+    val easing: MotionEasingPreset = MotionEasingPreset.EASE_IN_OUT,
+    val bezierX1: Float = easing.cx1,
+    val bezierY1: Float = easing.cy1,
+    val bezierX2: Float = easing.cx2,
+    val bezierY2: Float = easing.cy2
+)
+
 data class NleVisualClip(
     val id: String = java.util.UUID.randomUUID().toString(),
     val kind: VisualClipKind = VisualClipKind.VIDEO,
@@ -146,7 +175,8 @@ data class NleVisualClip(
     val animated: Boolean = false,
     val frameRate: Int = 24,
     val transform: NleTransform = NleTransform(),
-    val keyframeTrackId: String? = null
+    val keyframeTrackId: String? = null,
+    val transformKeyframes: List<NleTransformKeyframe> = emptyList()
 ) {
     val timelineEndMs: Long get() = timelineStartMs + durationMs.coerceAtLeast(50L)
 }
