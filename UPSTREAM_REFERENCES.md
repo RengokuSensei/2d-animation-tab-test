@@ -29,4 +29,18 @@ Local clones are stored outside this repo's git tree at:
 ./scripts/check_upstream_updates.sh --pull
 ```
 
-See full stabilization & integration design in [`docs/MASTER_ARCHITECTURE_AND_PORTING_PROCESS.md`](docs/MASTER_ARCHITECTURE_AND_PORTING_PROCESS.md).
+## Cloned Android Drawing & Painting References (`android_drawing_references/`)
+
+Stored at `/mnt/adi/mega project/07_reference_footage_organized/android_drawing_references/` for UI-3 (`ui/painting/`), canvas engine caching, flood-fill, color disc, and Bezier vector tooling (paired with local Linux **Glaxnimate `0.6.0`** and **Kdenlive `26.08.3`** benchmarks):
+
+| Repo | Upstream URL | License | Primary Techniques Used in FrameForge |
+| :--- | :--- | :--- | :--- |
+| **cahier** | `https://github.com/android/cahier.git` | `Apache-2.0` | Jetpack `androidx.ink` (`InProgressStrokes` + `CanvasStrokeRenderer`), low-latency wet-stroke separation, adaptive tablet Compose chrome |
+| **BangniDraw** | `https://github.com/L-K-M/BangniDraw.git` | `Unlicense` | `SandwichCache` (`Below -> Active ⊕ Stroke -> Above`), `LayerEditPolicy`, `StrokeBuffer` (`BufferMode.Max`), `StylusToolPolicy`, `RotationSnap` |
+| **ImageToolbox (draw/color)** | `https://github.com/T8Rin/ImageToolbox.git` | `Apache-2.0` | `DrawRenderCache`, vector scanline `FloodFill.performFloodFill() -> Path?`, HSV/Harmony/Mixing color tools |
+| **SimurghPhotoEditor** | `https://github.com/Mohammad3125/SimurghPhotoEditor.git` | `MIT` | `FloodFillScanline`, `PenToolColorPainter`, `LassoColorPainter` (normal + inverse cutout fill), `ColorDropper` |
+| **Fossify Paint** | `https://github.com/FossifyOrg/Paint.git` | `GPL-3.0` | Clipper2 `FillRegion` polygon boolean operations, SVG path builder, eyedropper & touch canvas patterns |
+| **ToonCraft** | `https://github.com/bearcraft-studios/tooncraft.git` | `MIT OR Apache-2.0` | Flipbook tablet Compose UX, `PipetteLoupeOverlay`, `PathGizmoOverlay`, `PageFlipWheelOverlay`, `LayersPanel` diff-keyed thumbnails, `EdgeSwipes` |
+| **Compose-Drawing-App** | `https://github.com/SmartToolFactory/Compose-Drawing-App.git` | `MIT` | Clean Compose stroke/eraser path list & Undo/Redo restoration patterns |
+
+See the complete UI-3 & Days 4-6 architecture blueprint in [`docs/UI3_AND_FORWARD_ARCHITECTURE_STUDY.md`](docs/UI3_AND_FORWARD_ARCHITECTURE_STUDY.md) and stabilization guide in [`docs/MASTER_ARCHITECTURE_AND_PORTING_PROCESS.md`](docs/MASTER_ARCHITECTURE_AND_PORTING_PROCESS.md).
