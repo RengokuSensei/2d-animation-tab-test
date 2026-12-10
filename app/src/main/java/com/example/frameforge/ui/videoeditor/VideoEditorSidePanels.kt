@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -114,7 +115,7 @@ fun VideoEditorTopBar(
                     tint = StudioTheme.TextPrimary
                 )
             }
-            Column {
+            Column(modifier = Modifier.widthIn(max = 180.dp)) {
                 Text(
                     text = project.name,
                     color = StudioTheme.TextPrimary,
@@ -360,15 +361,18 @@ fun VideoEditorRightSide(
     onJumpToTimelineMs: (Long) -> Unit = {},
     onToggleKeyframeAtPlayhead: (String) -> Unit = {},
     onClearAllKeyframes: (String) -> Unit = {},
-    onUpdateSegmentCurve: (String, Long, MotionEasingPreset, Float, Float, Float, Float) -> Unit = { _, _, _, _, _, _, _ -> }
+    onUpdateSegmentCurve: (String, Long, MotionEasingPreset, Float, Float, Float, Float) -> Unit = { _, _, _, _, _, _, _ -> },
+    renderDrawer: Boolean = true,
+    renderRail: Boolean = true
 ) {
     Row(modifier = Modifier.fillMaxHeight()) {
-        if (activeTab != null) {
+        if (renderDrawer && activeTab != null) {
             Column(
                 modifier = Modifier
                     .width(276.dp)
                     .fillMaxHeight()
                     .background(StudioTheme.PanelSurface)
+                    .border(1.dp, StudioTheme.Hairline)
             ) {
                 // Drawer header
                 Row(
@@ -477,43 +481,45 @@ fun VideoEditorRightSide(
         }
 
         // Far-right Vertical Rail
-        Column(
-            modifier = Modifier
-                .width(56.dp)
-                .fillMaxHeight()
-                .background(StudioTheme.SidebarSurface)
-                .padding(vertical = 10.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            VideoDrawerTab.entries.forEach { tab ->
-                val isSelected = activeTab == tab
-                Column(
-                    modifier = Modifier
-                        .size(width = 46.dp, height = 52.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(if (isSelected) StudioTheme.VideoIndigo.copy(alpha = 0.22f) else StudioTheme.PanelSurface)
-                        .border(
-                            1.dp,
-                            if (isSelected) StudioTheme.VideoIndigo else StudioTheme.Hairline,
-                            RoundedCornerShape(10.dp)
+        if (renderRail) {
+            Column(
+                modifier = Modifier
+                    .width(56.dp)
+                    .fillMaxHeight()
+                    .background(StudioTheme.SidebarSurface)
+                    .padding(vertical = 10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                VideoDrawerTab.entries.forEach { tab ->
+                    val isSelected = activeTab == tab
+                    Column(
+                        modifier = Modifier
+                            .size(width = 46.dp, height = 52.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (isSelected) StudioTheme.VideoIndigo.copy(alpha = 0.22f) else StudioTheme.PanelSurface)
+                            .border(
+                                1.dp,
+                                if (isSelected) StudioTheme.VideoIndigo else StudioTheme.Hairline,
+                                RoundedCornerShape(10.dp)
+                            )
+                            .clickable { onSelectTab(tab) },
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = tab.icon,
+                            contentDescription = tab.label,
+                            tint = if (isSelected) StudioTheme.VideoIndigo else StudioTheme.TextSecondary,
+                            modifier = Modifier.size(18.dp)
                         )
-                        .clickable { onSelectTab(tab) },
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    Icon(
-                        imageVector = tab.icon,
-                        contentDescription = tab.label,
-                        tint = if (isSelected) StudioTheme.VideoIndigo else StudioTheme.TextSecondary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(
-                        text = tab.label,
-                        color = if (isSelected) StudioTheme.TextPrimary else StudioTheme.TextMuted,
-                        fontSize = 8.5.sp,
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
-                    )
+                        Text(
+                            text = tab.label,
+                            color = if (isSelected) StudioTheme.TextPrimary else StudioTheme.TextMuted,
+                            fontSize = 8.5.sp,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                        )
+                    }
                 }
             }
         }

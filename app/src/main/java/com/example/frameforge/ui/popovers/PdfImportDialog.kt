@@ -24,8 +24,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
@@ -422,128 +424,136 @@ fun PdfImportDialog(
                                 .fillMaxSize()
                                 .padding(14.dp)
                         ) {
-                            Text(
-                                text = "ANIMATION IMPORT WORKFLOW",
-                                color = ProcreateBlue,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 1.sp
-                            )
-
-                            Spacer(modifier = Modifier.height(8.dp))
-
-                            // Mode A / B / C Buttons
-                            ImportModeCard(
-                                mode = PdfImportMode.SEQUENTIAL_CELS,
-                                currentMode = importMode,
-                                icon = Icons.Default.ViewCarousel,
-                                onSelect = { importMode = it }
-                            )
-                            Spacer(modifier = Modifier.height(6.dp))
-                            ImportModeCard(
-                                mode = PdfImportMode.SEPARATE_LAYERS,
-                                currentMode = importMode,
-                                icon = Icons.Default.Layers,
-                                onSelect = { importMode = it }
-                            )
-                            Spacer(modifier = Modifier.height(6.dp))
-                            ImportModeCard(
-                                mode = PdfImportMode.STITCHED_SCROLL,
-                                currentMode = importMode,
-                                icon = Icons.Default.ViewDay,
-                                onSelect = { importMode = it }
-                            )
-
-                            Spacer(modifier = Modifier.height(14.dp))
-
-                            // Hold Duration Slider (when sequential cels active)
-                            if (importMode == PdfImportMode.SEQUENTIAL_CELS) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text("Hold Duration Per Page", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                    Text(
-                                        text = "${holdDurationFrames.toInt()} Frames (${String.format("%.1f", holdDurationFrames / 24f)}s)",
-                                        color = ProcreateCyan,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                                Slider(
-                                    value = holdDurationFrames,
-                                    onValueChange = { holdDurationFrames = it },
-                                    valueRange = 1f..120f,
-                                    steps = 11,
-                                    colors = SliderDefaults.colors(
-                                        thumbColor = ProcreateBlue,
-                                        activeTrackColor = ProcreateBlue,
-                                        inactiveTrackColor = Color(0x33FFFFFF)
-                                    ),
-                                    modifier = Modifier.testTag("pdf_hold_duration_slider")
-                                )
-                                Spacer(modifier = Modifier.height(8.dp))
-                            }
-
-                            // Resolution Preset Selector
-                            Text("Rasterization Resolution", color = Color.LightGray, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Row(
+                            Column(
                                 modifier = Modifier
+                                    .weight(1f)
                                     .fillMaxWidth()
-                                    .background(Color(0x22FFFFFF), RoundedCornerShape(8.dp))
-                                    .padding(2.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                    .verticalScroll(rememberScrollState())
                             ) {
-                                PdfResolutionPreset.values().forEach { preset ->
-                                    val isSelected = preset == resolutionPreset
-                                    Box(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .clip(RoundedCornerShape(6.dp))
-                                            .background(if (isSelected) ProcreateBlue else Color.Transparent)
-                                            .clickable { resolutionPreset = preset }
-                                            .padding(vertical = 6.dp),
-                                        contentAlignment = Alignment.Center
+                                Text(
+                                    text = "ANIMATION IMPORT WORKFLOW",
+                                    color = ProcreateBlue,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 1.sp
+                                )
+
+                                Spacer(modifier = Modifier.height(8.dp))
+
+                                // Mode A / B / C Buttons
+                                ImportModeCard(
+                                    mode = PdfImportMode.SEQUENTIAL_CELS,
+                                    currentMode = importMode,
+                                    icon = Icons.Default.ViewCarousel,
+                                    onSelect = { importMode = it }
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                ImportModeCard(
+                                    mode = PdfImportMode.SEPARATE_LAYERS,
+                                    currentMode = importMode,
+                                    icon = Icons.Default.Layers,
+                                    onSelect = { importMode = it }
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                ImportModeCard(
+                                    mode = PdfImportMode.STITCHED_SCROLL,
+                                    currentMode = importMode,
+                                    icon = Icons.Default.ViewDay,
+                                    onSelect = { importMode = it }
+                                )
+
+                                Spacer(modifier = Modifier.height(14.dp))
+
+                                // Hold Duration Slider (when sequential cels active)
+                                if (importMode == PdfImportMode.SEQUENTIAL_CELS) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
+                                        Text("Hold Duration Per Page", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                                         Text(
-                                            text = preset.label.split(" ")[0], // e.g. "Standard", "High-Res", "Ultra"
-                                            color = if (isSelected) Color.White else Color.Gray,
-                                            fontSize = 11.sp,
+                                            text = "${holdDurationFrames.toInt()} Frames (${String.format("%.1f", holdDurationFrames / 24f)}s)",
+                                            color = ProcreateCyan,
+                                            fontSize = 12.sp,
                                             fontWeight = FontWeight.Bold
                                         )
                                     }
+                                    Slider(
+                                        value = holdDurationFrames,
+                                        onValueChange = { holdDurationFrames = it },
+                                        valueRange = 1f..120f,
+                                        steps = 11,
+                                        colors = SliderDefaults.colors(
+                                            thumbColor = ProcreateBlue,
+                                            activeTrackColor = ProcreateBlue,
+                                            inactiveTrackColor = Color(0x33FFFFFF)
+                                        ),
+                                        modifier = Modifier.testTag("pdf_hold_duration_slider")
+                                    )
+                                    Spacer(modifier = Modifier.height(8.dp))
                                 }
+
+                                // Resolution Preset Selector
+                                Text("Rasterization Resolution", color = Color.LightGray, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(Color(0x22FFFFFF), RoundedCornerShape(8.dp))
+                                        .padding(2.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    PdfResolutionPreset.values().forEach { preset ->
+                                        val isSelected = preset == resolutionPreset
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(if (isSelected) ProcreateBlue else Color.Transparent)
+                                                .clickable { resolutionPreset = preset }
+                                                .padding(vertical = 6.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = preset.label.split(" ")[0], // e.g. "Standard", "High-Res", "Ultra"
+                                                color = if (isSelected) Color.White else Color.Gray,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Spacer(modifier = Modifier.height(14.dp))
+
+                                // Pre-processing Toggles (scrollable container prevents overlap with fixed footer)
+                                SettingToggleRow(
+                                    title = "Extract Paper to Transparent",
+                                    subtitle = "Luminance-to-alpha pass makes white paper 100% transparent",
+                                    isChecked = removeWhiteBackground,
+                                    onToggle = { removeWhiteBackground = it }
+                                )
+                                Spacer(modifier = Modifier.height(10.dp))
+                                SettingToggleRow(
+                                    title = "Dark Mode / Invert Ink",
+                                    subtitle = "Converts black ink into glowing white chalkboard visuals",
+                                    isChecked = invertColors,
+                                    onToggle = { invertColors = it }
+                                )
+                                Spacer(modifier = Modifier.height(10.dp))
+                                SettingToggleRow(
+                                    title = "Create Linked Draw Layer",
+                                    subtitle = "Draw & animate directly above PDF without overwriting pixels",
+                                    isChecked = createLinkedLayer,
+                                    onToggle = { createLinkedLayer = it }
+                                )
+                                Spacer(modifier = Modifier.height(10.dp))
                             }
 
-                            Spacer(modifier = Modifier.height(14.dp))
+                            Spacer(modifier = Modifier.height(8.dp))
 
-                            // Pre-processing Toggles
-                            SettingToggleRow(
-                                title = "Extract Paper to Transparent",
-                                subtitle = "Luminance-to-alpha pass makes white paper 100% transparent",
-                                isChecked = removeWhiteBackground,
-                                onToggle = { removeWhiteBackground = it }
-                            )
-                            Spacer(modifier = Modifier.height(6.dp))
-                            SettingToggleRow(
-                                title = "Dark Mode / Invert Ink",
-                                subtitle = "Converts black ink into glowing white chalkboard visuals",
-                                isChecked = invertColors,
-                                onToggle = { invertColors = it }
-                            )
-                            Spacer(modifier = Modifier.height(6.dp))
-                            SettingToggleRow(
-                                title = "Create Linked Draw Layer",
-                                subtitle = "Draw & animate directly above PDF without overwriting pixels",
-                                isChecked = createLinkedLayer,
-                                onToggle = { createLinkedLayer = it }
-                            )
-
-                            Spacer(modifier = Modifier.weight(1f))
-
-                            // Bottom Action Buttons
+                            // Fixed Bottom Action Buttons (never overlap toggles)
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.End,

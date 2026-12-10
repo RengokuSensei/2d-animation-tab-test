@@ -322,11 +322,13 @@ private fun BezierCurveGraphCanvas(
     var activeHandle by remember { mutableIntStateOf(0) } // 1 = P1, 2 = P2
 
     val padPx = 28f
+    val yMin = -0.35f
+    val yMax = 1.55f
+    val ySpan = yMax - yMin // 1.90f total vertical span so Overshoot P1 (1.45) clears top border
     fun graphToScreen(x: Float, y: Float, size: IntSize): Offset {
         val w = (size.width.toFloat() - padPx * 2f).coerceAtLeast(10f)
         val h = (size.height.toFloat() - padPx * 2f).coerceAtLeast(10f)
-        // Map x in [0, 1] left->right, y in [-0.25, 1.25] bottom->top for overshoot breathing room
-        val sy = ((1.25f - y) / 1.5f).coerceIn(-0.2f, 1.2f)
+        val sy = ((yMax - y) / ySpan).coerceIn(0f, 1f)
         return Offset(padPx + x * w, padPx + sy * h)
     }
 
@@ -335,7 +337,7 @@ private fun BezierCurveGraphCanvas(
         val h = (size.height.toFloat() - padPx * 2f).coerceAtLeast(10f)
         val x = ((pos.x - padPx) / w).coerceIn(0f, 1f)
         val sy = (pos.y - padPx) / h
-        val y = (1.25f - sy * 1.5f).coerceIn(-0.45f, 1.45f)
+        val y = (yMax - sy * ySpan).coerceIn(yMin, yMax)
         return x to y
     }
 

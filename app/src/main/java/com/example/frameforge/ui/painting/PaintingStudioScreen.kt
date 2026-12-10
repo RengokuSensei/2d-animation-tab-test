@@ -21,6 +21,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -32,6 +33,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -336,154 +338,159 @@ fun PaintingStudioScreen(
                 color = StudioTheme.PanelSurface.copy(alpha = 0.88f),
                 tonalElevation = 12.dp
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    // Left: Home + Project Title & Specs
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        IconButton(
-                            onClick = {
-                                viewModel.saveCurrentProject()
-                                onNavigateHome()
-                            },
-                            modifier = Modifier.size(34.dp)
-                        ) {
-                            Icon(Icons.Default.Home, contentDescription = "Home", tint = StudioTheme.TextPrimary, modifier = Modifier.size(18.dp))
-                        }
-                        Column {
-                            Text(
-                                text = project.name,
-                                color = StudioTheme.TextPrimary,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = "${project.canvasWidth}×${project.canvasHeight} · ${project.fps}fps",
-                                color = StudioTheme.TextMuted,
-                                fontSize = 9.5.sp,
-                                fontFamily = FontFamily.Monospace
-                            )
-                        }
-                    }
-
-                    // Center: Compact Primary Tool Switcher
+                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                    val isNarrow = maxWidth < 1000.dp
                     Row(
                         modifier = Modifier
-                            .weight(1f, fill = false)
-                            .padding(horizontal = 8.dp)
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            .fillMaxWidth()
+                            .padding(horizontal = if (isNarrow) 8.dp else 10.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        PaintBarTool.entries.forEach { item ->
-                            val isSelected = if (item == PaintBarTool.BRUSH) {
-                                currentTool != ToolType.ERASER &&
-                                    currentTool != ToolType.SOFT_ERASER &&
-                                    currentTool != ToolType.FILL &&
-                                    currentTool != ToolType.HIGHLIGHTER &&
-                                    currentTool != ToolType.EYEDROPPER
-                            } else {
-                                currentTool == item.tool
+                        // Left: Home + Project Title & Specs
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            IconButton(
+                                onClick = {
+                                    viewModel.saveCurrentProject()
+                                    onNavigateHome()
+                                },
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Icon(Icons.Default.Home, contentDescription = "Home", tint = StudioTheme.TextPrimary, modifier = Modifier.size(18.dp))
                             }
-                            val targetTool = if (item == PaintBarTool.BRUSH) activeBrush.toolType else item.tool
-                            val icon = when (item) {
-                                PaintBarTool.BRUSH -> Icons.Default.Brush
-                                PaintBarTool.ERASER -> Icons.Default.AutoAwesome
-                                PaintBarTool.FILL -> Icons.Default.FormatColorFill
-                                PaintBarTool.HIGHLIGHT -> Icons.Default.Gesture
-                                PaintBarTool.EYEDROPPER -> Icons.Default.Colorize
+                            Column(modifier = Modifier.widthIn(max = if (isNarrow) 128.dp else 210.dp)) {
+                                Text(
+                                    text = project.name,
+                                    color = StudioTheme.TextPrimary,
+                                    fontSize = if (isNarrow) 11.sp else 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${project.canvasWidth}×${project.canvasHeight} · ${project.fps}fps",
+                                    color = StudioTheme.TextMuted,
+                                    fontSize = 9.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    maxLines = 1
+                                )
                             }
-                            TopToolChip(
-                                label = item.label,
-                                icon = icon,
-                                selected = isSelected,
-                                accent = if (item == PaintBarTool.FILL) StudioTheme.AudioEmerald else StudioTheme.CoralAccent,
-                                onClick = { activateTool(targetTool) }
-                            )
                         }
-                    }
 
-                    // Right: Undo/Redo, Layers, PDF Ref, Zen, Save, Export
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        IconButton(
-                            onClick = { viewModel.undo() },
-                            enabled = canUndo,
-                            modifier = Modifier.size(34.dp)
-                        ) {
-                            Icon(
-                                Icons.AutoMirrored.Filled.Undo,
-                                contentDescription = "Undo",
-                                tint = if (canUndo) StudioTheme.TextPrimary else StudioTheme.TextMuted,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                        IconButton(
-                            onClick = { viewModel.redo() },
-                            enabled = canRedo,
-                            modifier = Modifier.size(34.dp)
-                        ) {
-                            Icon(
-                                Icons.AutoMirrored.Filled.Redo,
-                                contentDescription = "Redo",
-                                tint = if (canRedo) StudioTheme.TextPrimary else StudioTheme.TextMuted,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                        TopDrawerPill(
-                            label = "Layers",
-                            icon = Icons.Default.Layers,
-                            active = isRightDrawerOpen && drawerTab == PaintingDrawerTab.LAYERS,
-                            onClick = {
-                                if (isRightDrawerOpen && drawerTab == PaintingDrawerTab.LAYERS) {
-                                    isRightDrawerOpen = false
-                                } else {
-                                    drawerTab = PaintingDrawerTab.LAYERS
-                                    isRightDrawerOpen = true
-                                }
-                            }
-                        )
-                        TopDrawerPill(
-                            label = "PDF",
-                            icon = Icons.Default.PictureAsPdf,
-                            active = isRightDrawerOpen && drawerTab == PaintingDrawerTab.REFERENCE,
-                            onClick = {
-                                if (isRightDrawerOpen && drawerTab == PaintingDrawerTab.REFERENCE) {
-                                    isRightDrawerOpen = false
-                                } else {
-                                    drawerTab = PaintingDrawerTab.REFERENCE
-                                    isRightDrawerOpen = true
-                                }
-                            }
-                        )
-                        IconButton(onClick = { isZenMode = true }, modifier = Modifier.size(34.dp)) {
-                            Icon(Icons.Default.Fullscreen, contentDescription = "Zen Mode", tint = StudioTheme.TextSecondary, modifier = Modifier.size(18.dp))
-                        }
-                        IconButton(onClick = { viewModel.saveCurrentProject() }, modifier = Modifier.size(34.dp)) {
-                            Icon(Icons.Default.Save, contentDescription = "Save", tint = StudioTheme.AudioEmerald, modifier = Modifier.size(18.dp))
-                        }
+                        // Center: Horizontally scrollable Primary Tool Switcher so Fill never clips in Portrait
                         Row(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(StudioTheme.CoralAccent)
-                                .clickable { isExportModalOpen = true }
-                                .padding(horizontal = 11.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                .weight(1f)
+                                .padding(horizontal = 6.dp)
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(if (isNarrow) 4.dp else 5.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Default.FileUpload, contentDescription = "Export", tint = Color.White, modifier = Modifier.size(14.dp))
-                            Text("Export", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            PaintBarTool.entries.forEach { item ->
+                                val isSelected = if (item == PaintBarTool.BRUSH) {
+                                    currentTool != ToolType.ERASER &&
+                                        currentTool != ToolType.SOFT_ERASER &&
+                                        currentTool != ToolType.FILL &&
+                                        currentTool != ToolType.HIGHLIGHTER &&
+                                        currentTool != ToolType.EYEDROPPER
+                                } else {
+                                    currentTool == item.tool
+                                }
+                                val targetTool = if (item == PaintBarTool.BRUSH) activeBrush.toolType else item.tool
+                                val icon = when (item) {
+                                    PaintBarTool.BRUSH -> Icons.Default.Brush
+                                    PaintBarTool.ERASER -> Icons.Default.AutoAwesome
+                                    PaintBarTool.FILL -> Icons.Default.FormatColorFill
+                                    PaintBarTool.HIGHLIGHT -> Icons.Default.Gesture
+                                    PaintBarTool.EYEDROPPER -> Icons.Default.Colorize
+                                }
+                                TopToolChip(
+                                    label = item.label,
+                                    icon = icon,
+                                    selected = isSelected,
+                                    accent = if (item == PaintBarTool.FILL) StudioTheme.AudioEmerald else StudioTheme.CoralAccent,
+                                    onClick = { activateTool(targetTool) }
+                                )
+                            }
+                        }
+
+                        // Right: Undo/Redo, Layers, PDF Ref, Zen, Save, Export
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            IconButton(
+                                onClick = { viewModel.undo() },
+                                enabled = canUndo,
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Icon(
+                                    Icons.AutoMirrored.Filled.Undo,
+                                    contentDescription = "Undo",
+                                    tint = if (canUndo) StudioTheme.TextPrimary else StudioTheme.TextMuted,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            IconButton(
+                                onClick = { viewModel.redo() },
+                                enabled = canRedo,
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Icon(
+                                    Icons.AutoMirrored.Filled.Redo,
+                                    contentDescription = "Redo",
+                                    tint = if (canRedo) StudioTheme.TextPrimary else StudioTheme.TextMuted,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            TopDrawerPill(
+                                label = "Layers",
+                                icon = Icons.Default.Layers,
+                                active = isRightDrawerOpen && drawerTab == PaintingDrawerTab.LAYERS,
+                                onClick = {
+                                    if (isRightDrawerOpen && drawerTab == PaintingDrawerTab.LAYERS) {
+                                        isRightDrawerOpen = false
+                                    } else {
+                                        drawerTab = PaintingDrawerTab.LAYERS
+                                        isRightDrawerOpen = true
+                                    }
+                                }
+                            )
+                            TopDrawerPill(
+                                label = "PDF",
+                                icon = Icons.Default.PictureAsPdf,
+                                active = isRightDrawerOpen && drawerTab == PaintingDrawerTab.REFERENCE,
+                                onClick = {
+                                    if (isRightDrawerOpen && drawerTab == PaintingDrawerTab.REFERENCE) {
+                                        isRightDrawerOpen = false
+                                    } else {
+                                        drawerTab = PaintingDrawerTab.REFERENCE
+                                        isRightDrawerOpen = true
+                                    }
+                                }
+                            )
+                            IconButton(onClick = { isZenMode = true }, modifier = Modifier.size(32.dp)) {
+                                Icon(Icons.Default.Fullscreen, contentDescription = "Zen Mode", tint = StudioTheme.TextSecondary, modifier = Modifier.size(18.dp))
+                            }
+                            IconButton(onClick = { viewModel.saveCurrentProject() }, modifier = Modifier.size(32.dp)) {
+                                Icon(Icons.Default.Save, contentDescription = "Save", tint = StudioTheme.AudioEmerald, modifier = Modifier.size(18.dp))
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(StudioTheme.CoralAccent)
+                                    .clickable { isExportModalOpen = true }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(Icons.Default.FileUpload, contentDescription = "Export", tint = Color.White, modifier = Modifier.size(14.dp))
+                                Text("Export", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
                 }

@@ -17,6 +17,7 @@ import com.example.frameforge.model.NleVisualClip
 import com.example.frameforge.model.ProjectType
 import com.example.frameforge.model.VisualClipKind
 import com.example.frameforge.ui.a2.ExportFormat
+import com.example.frameforge.export.ProjectStorage
 import com.example.frameforge.viewmodel.StudioViewModel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -383,5 +384,43 @@ class EditorTruthPassUnitTest {
 
         transparentPng?.delete()
         opaquePng?.delete()
+    }
+
+    @Test
+    fun undoReconcilesDeletedSelectedClip() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val vm = StudioViewModel(app)
+        val origClip = NleVisualClip(
+            id = "orig_clip_1",
+            kind = VisualClipKind.VIDEO,
+            title = "shot1.mp4",
+            timelineStartMs = 0L,
+            durationMs = 1_000L
+        )
+        val seeded = AnimationProject(
+            name = "Undo Select Reconcile",
+            projectType = ProjectType.VIDEO,
+            canvasWidth = 1920,
+            canvasHeight = 1080,
+            fps = 24,
+            totalFrames = 240,
+            videoTracks = listOf(NleVideoTrack(id = "v1", name = "V1", zOrder = 0, clips = listOf(origClip)))
+        )
+        val storage = ProjectStorage(app)
+        storage.saveProject(seeded)
+        vm.loadProject(seeded.id)
+        vm.selectNleClip("orig_clip_1")
+        vm.duplicateNleClip("orig_clip_1")
+
+        val dupId = vm.selectedNleClipId.value
+        assertNotNull(dupId)
+        assertNotEquals("orig_clip_1", dupId)
+        assertEquals(2, vm.project.value.videoTracks.first().clips.size)
+
+        vm.undo()
+        assertEquals(1, vm.project.value.videoTracks.first().clips.size)
+        // Selected clip ID must no longer dangle to the undone duplicate
+        assertEquals("orig_clip_1", vm.selectedNleClipId.value)
+        storage.deleteProject(seeded.id)
     }
 }

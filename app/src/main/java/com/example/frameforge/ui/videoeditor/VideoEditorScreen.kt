@@ -7,11 +7,17 @@ import android.provider.OpenableColumns
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -232,6 +238,89 @@ fun VideoEditorScreen(
         }
     }
 
+    val renderRightSide: @Composable (Boolean, Boolean) -> Unit = { renderDrawer, renderRail ->
+        VideoEditorRightSide(
+            activeTab = activeDrawerTab,
+            project = project,
+            timelineMs = timelineMs,
+            selectedTrack = selectedMatch?.first,
+            selectedClip = selectedMatch?.second,
+            selectedAudioTrack = selectedAudioMatch?.first,
+            selectedAudioClip = selectedAudioMatch?.second,
+            isRecordingVoiceover = isRecordingVoiceover,
+            micLevel = micLevel,
+            micElapsedMs = micElapsedMs,
+            drawProjects = drawProjects,
+            onSelectTab = { tab ->
+                activeDrawerTab = if (activeDrawerTab == tab) null else tab
+            },
+            onCloseDrawer = { activeDrawerTab = null },
+            onImportVideo = { videoPicker.launch(arrayOf("video/*")) },
+            onImportAudio = { audioPicker.launch(arrayOf("audio/*")) },
+            onToggleVoiceoverRecording = toggleVoiceoverRecording,
+            onImportDrawingStickerProject = { drawId ->
+                viewModel.importDrawingProjectAsSticker(drawId)
+            },
+            onImportImageSticker = { imageStickerPicker.launch(arrayOf("image/*")) },
+            onSelectAndJumpToClip = { clip ->
+                viewModel.selectNleClip(clip.id)
+                viewModel.setTimelinePositionMs(clip.timelineStartMs)
+            },
+            onSelectAndJumpToAudioClip = { clip ->
+                viewModel.selectAudioClip(clip.id)
+                viewModel.setTimelinePositionMs(clip.timelineStartMs)
+            },
+            onAddAudioTrack = { viewModel.addNleAudioTrack() },
+            onToggleAudioMute = { id -> viewModel.toggleAudioMute(id) },
+            onToggleAudioSolo = { id -> viewModel.toggleAudioSolo(id) },
+            onSetAudioTrackVolume = { id, v -> viewModel.setAudioTrackVolume(id, v) },
+            onSetAudioTrackPan = { id, p -> viewModel.setAudioTrackPan(id, p) },
+            onDeleteEmptyAudioTrack = { id -> viewModel.deleteEmptyAudioTrack(id) },
+            onSplitClip = { id -> viewModel.splitSelectedOrPlayheadNleClip(id) },
+            onDuplicateClip = { id -> viewModel.duplicateNleClip(id) },
+            onSetClipSpeed = { id, spd -> viewModel.setNleClipSpeed(id, spd) },
+            onDeleteClip = { id -> viewModel.deleteNleClip(id, ripple = false) },
+            onRippleDeleteClip = { id -> viewModel.deleteNleClip(id, ripple = true) },
+            onMoveClipToTrack = { id, dstTrackId ->
+                val clipStart = NleTimelineEngine.findClip(project, id)?.second?.timelineStartMs ?: timelineMs
+                viewModel.captureNleHistoryCheckpoint()
+                viewModel.moveNleClip(id, dstTrackId, clipStart, magneticSnap)
+            },
+            onBeginTransformEdit = { viewModel.captureNleHistoryCheckpoint() },
+            onUpdateClipTransform = { id, tr -> viewModel.updateNleClipTransform(id, tr) },
+            onSetTrackOpacity = { id, op -> viewModel.setNleTrackOpacity(id, op) },
+            onBeginAudioEdit = { viewModel.captureNleHistoryCheckpoint() },
+            onUpdateAudioClipParams = { id, g, fi, fo, spd ->
+                viewModel.updateAudioClipParams(id, g, fi, fo, spd)
+            },
+            onSplitAudioClip = { id -> viewModel.splitSelectedAudioClip(id) },
+            onDuplicateAudioClip = { id -> viewModel.duplicateAudioClip(id) },
+            onDeleteAudioClip = { id -> viewModel.deleteAudioClip(id, ripple = false) },
+            onRippleDeleteAudioClip = { id -> viewModel.deleteAudioClip(id, ripple = true) },
+            onMoveAudioClipToTrack = { id, dstTrackId ->
+                val clipStart = NleTimelineEngine.findAudioClip(project, id)?.second?.timelineStartMs ?: timelineMs
+                viewModel.captureNleHistoryCheckpoint()
+                viewModel.moveAudioClip(id, dstTrackId, clipStart, magneticSnap)
+            },
+            onJumpToTimelineMs = { ms ->
+                isPlaying = false
+                viewModel.setTimelinePositionMs(ms)
+            },
+            onToggleKeyframeAtPlayhead = { id ->
+                isPlaying = false
+                viewModel.motionController.toggleKeyframeAtPlayhead(id, timelineMs)
+            },
+            onClearAllKeyframes = { id ->
+                viewModel.motionController.clearClipKeyframes(id, timelineMs)
+            },
+            onUpdateSegmentCurve = { id, offMs, preset, x1, y1, x2, y2 ->
+                viewModel.motionController.updateSegmentCurve(id, offMs, preset, x1, y1, x2, y2)
+            },
+            renderDrawer = renderDrawer,
+            renderRail = renderRail
+        )
+    }
+
     Surface(
         modifier = modifier
             .fillMaxSize()
@@ -241,7 +330,8 @@ fun VideoEditorScreen(
             .testTag("video_editor_screen"),
         color = StudioTheme.ObsidianBg
     ) {
-        Box(modifier = Modifier.fillMaxSize()) {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val isPortrait = maxWidth < maxHeight
             Column(modifier = Modifier.fillMaxSize()) {
                 VideoEditorTopBar(
                     project = project,
@@ -286,11 +376,12 @@ fun VideoEditorScreen(
                 )
                 StudioHairlineHorizontal()
 
-                Row(
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
                 ) {
+                    Row(modifier = Modifier.fillMaxSize()) {
                     VideoEditorLeftRail(
                         activeTool = activeLeftTool,
                         showGrid = showGrid,
@@ -516,85 +607,19 @@ fun VideoEditorScreen(
                         )
                     }
 
-                    StudioHairlineVertical()
-                    VideoEditorRightSide(
-                        activeTab = activeDrawerTab,
-                        project = project,
-                        timelineMs = timelineMs,
-                        selectedTrack = selectedMatch?.first,
-                        selectedClip = selectedMatch?.second,
-                        selectedAudioTrack = selectedAudioMatch?.first,
-                        selectedAudioClip = selectedAudioMatch?.second,
-                        isRecordingVoiceover = isRecordingVoiceover,
-                        micLevel = micLevel,
-                        micElapsedMs = micElapsedMs,
-                        drawProjects = drawProjects,
-                        onSelectTab = { tab ->
-                            activeDrawerTab = if (activeDrawerTab == tab) null else tab
-                        },
-                        onCloseDrawer = { activeDrawerTab = null },
-                        onImportVideo = { videoPicker.launch(arrayOf("video/*")) },
-                        onImportAudio = { audioPicker.launch(arrayOf("audio/*")) },
-                        onToggleVoiceoverRecording = toggleVoiceoverRecording,
-                        onImportDrawingStickerProject = { drawId ->
-                            viewModel.importDrawingProjectAsSticker(drawId)
-                        },
-                        onImportImageSticker = { imageStickerPicker.launch(arrayOf("image/*")) },
-                        onSelectAndJumpToClip = { clip ->
-                            viewModel.selectNleClip(clip.id)
-                            viewModel.setTimelinePositionMs(clip.timelineStartMs)
-                        },
-                        onSelectAndJumpToAudioClip = { clip ->
-                            viewModel.selectAudioClip(clip.id)
-                            viewModel.setTimelinePositionMs(clip.timelineStartMs)
-                        },
-                        onAddAudioTrack = { viewModel.addNleAudioTrack() },
-                        onToggleAudioMute = { id -> viewModel.toggleAudioMute(id) },
-                        onToggleAudioSolo = { id -> viewModel.toggleAudioSolo(id) },
-                        onSetAudioTrackVolume = { id, v -> viewModel.setAudioTrackVolume(id, v) },
-                        onSetAudioTrackPan = { id, p -> viewModel.setAudioTrackPan(id, p) },
-                        onDeleteEmptyAudioTrack = { id -> viewModel.deleteEmptyAudioTrack(id) },
-                        onSplitClip = { id -> viewModel.splitSelectedOrPlayheadNleClip(id) },
-                        onDuplicateClip = { id -> viewModel.duplicateNleClip(id) },
-                        onSetClipSpeed = { id, spd -> viewModel.setNleClipSpeed(id, spd) },
-                        onDeleteClip = { id -> viewModel.deleteNleClip(id, ripple = false) },
-                        onRippleDeleteClip = { id -> viewModel.deleteNleClip(id, ripple = true) },
-                        onMoveClipToTrack = { id, dstTrackId ->
-                            val clipStart = NleTimelineEngine.findClip(project, id)?.second?.timelineStartMs ?: timelineMs
-                            viewModel.captureNleHistoryCheckpoint()
-                            viewModel.moveNleClip(id, dstTrackId, clipStart, magneticSnap)
-                        },
-                        onBeginTransformEdit = { viewModel.captureNleHistoryCheckpoint() },
-                        onUpdateClipTransform = { id, tr -> viewModel.updateNleClipTransform(id, tr) },
-                        onSetTrackOpacity = { id, op -> viewModel.setNleTrackOpacity(id, op) },
-                        onBeginAudioEdit = { viewModel.captureNleHistoryCheckpoint() },
-                        onUpdateAudioClipParams = { id, g, fi, fo, spd ->
-                            viewModel.updateAudioClipParams(id, g, fi, fo, spd)
-                        },
-                        onSplitAudioClip = { id -> viewModel.splitSelectedAudioClip(id) },
-                        onDuplicateAudioClip = { id -> viewModel.duplicateAudioClip(id) },
-                        onDeleteAudioClip = { id -> viewModel.deleteAudioClip(id, ripple = false) },
-                        onRippleDeleteAudioClip = { id -> viewModel.deleteAudioClip(id, ripple = true) },
-                        onMoveAudioClipToTrack = { id, dstTrackId ->
-                            val clipStart = NleTimelineEngine.findAudioClip(project, id)?.second?.timelineStartMs ?: timelineMs
-                            viewModel.captureNleHistoryCheckpoint()
-                            viewModel.moveAudioClip(id, dstTrackId, clipStart, magneticSnap)
-                        },
-                        onJumpToTimelineMs = { ms ->
-                            isPlaying = false
-                            viewModel.setTimelinePositionMs(ms)
-                        },
-                        onToggleKeyframeAtPlayhead = { id ->
-                            isPlaying = false
-                            viewModel.motionController.toggleKeyframeAtPlayhead(id, timelineMs)
-                        },
-                        onClearAllKeyframes = { id ->
-                            viewModel.motionController.clearClipKeyframes(id, timelineMs)
-                        },
-                        onUpdateSegmentCurve = { id, offMs, preset, x1, y1, x2, y2 ->
-                            viewModel.motionController.updateSegmentCurve(id, offMs, preset, x1, y1, x2, y2)
-                        }
-                    )
+                        StudioHairlineVertical()
+                        renderRightSide(!isPortrait, true)
+                    }
+
+                    // Portrait Overlay Sheet for 276dp drawer so center stage/transport/timeline are never squeezed
+                    PortraitDrawerOverlay(
+                        visible = isPortrait && activeDrawerTab != null,
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .padding(end = 56.dp)
+                    ) {
+                        renderRightSide(true, false)
+                    }
                 }
             }
 
@@ -659,6 +684,22 @@ fun VideoEditorScreen(
 
     if (isDiagnosticsOpen) {
         HardwareDiagnosticsDialog(onDismiss = { isDiagnosticsOpen = false })
+    }
+}
+
+@Composable
+private fun PortraitDrawerOverlay(
+    visible: Boolean,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
+) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = slideInHorizontally(initialOffsetX = { it }) + fadeIn(),
+        exit = slideOutHorizontally(targetOffsetX = { it }) + fadeOut(),
+        modifier = modifier
+    ) {
+        content()
     }
 }
 

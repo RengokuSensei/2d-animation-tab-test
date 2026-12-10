@@ -7,14 +7,18 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitDragOrCancellation
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -64,6 +68,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -75,10 +80,12 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
@@ -146,185 +153,193 @@ fun VideoTransportBar(
     val currentFrameIdx = ((timelineMs * fps.coerceAtLeast(1)) / 1_000L).toInt()
     val totalFramesIdx = ((totalDurationMs * fps.coerceAtLeast(1)) / 1_000L).toInt()
 
-    Row(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
             .height(44.dp)
             .background(StudioTheme.PanelSurface)
-            .padding(horizontal = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
+            .padding(horizontal = 10.dp),
+        contentAlignment = Alignment.CenterStart
     ) {
-        // Timecode readout
+        val scrollableNeeded = maxWidth < 720.dp
         Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(if (scrollableNeeded) Modifier.horizontalScroll(rememberScrollState()) else Modifier),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = if (scrollableNeeded) Arrangement.spacedBy(12.dp) else Arrangement.SpaceBetween
         ) {
-            Text(
-                text = StudioTheme.formatTimecode(currentFrameIdx, fps),
-                color = StudioTheme.TextPrimary,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Bold,
-                fontFamily = FontFamily.Monospace
-            )
-            Text(
-                text = "/ ${StudioTheme.formatTimecode(totalFramesIdx, fps)}",
-                color = StudioTheme.TextMuted,
-                fontSize = 11.sp,
-                fontFamily = FontFamily.Monospace
-            )
-        }
-
-        // Center Play / Step Controls (44dp targets)
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            TransportIconButton(Icons.Default.SkipPrevious, "Start", onJumpStart)
-            TransportIconButton(Icons.Default.FastRewind, "-1 Frame", onStepBack)
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .background(if (isPlaying) StudioTheme.CoralAccent else StudioTheme.VideoIndigo)
-                    .clickable(onClick = onTogglePlay),
-                contentAlignment = Alignment.Center
+            // Timecode readout
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Icon(
-                    imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                    contentDescription = if (isPlaying) "Pause" else "Play",
-                    tint = Color.White,
-                    modifier = Modifier.size(20.dp)
+                Text(
+                    text = StudioTheme.formatTimecode(currentFrameIdx, fps),
+                    color = StudioTheme.TextPrimary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Monospace
+                )
+                Text(
+                    text = "/ ${StudioTheme.formatTimecode(totalFramesIdx, fps)}",
+                    color = StudioTheme.TextMuted,
+                    fontSize = 11.sp,
+                    fontFamily = FontFamily.Monospace
                 )
             }
-            TransportIconButton(Icons.Default.FastForward, "+1 Frame", onStepForward)
-            TransportIconButton(Icons.Default.SkipNext, "End", onJumpEnd)
-        }
 
-        // Right Edit Quick Actions
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
-        ) {
+            // Center Play / Step Controls (44dp targets)
             Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(StudioTheme.PanelElevated)
-                    .border(1.dp, StudioTheme.HairlineBright, RoundedCornerShape(8.dp))
-                    .clickable(onClick = onSplitAtPlayhead)
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Icon(Icons.Default.ContentCut, contentDescription = "Split", tint = StudioTheme.TextPrimary, modifier = Modifier.size(14.dp))
-                Text("Split", color = StudioTheme.TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                TransportIconButton(Icons.Default.SkipPrevious, "Start", onJumpStart)
+                TransportIconButton(Icons.Default.FastRewind, "-1 Frame", onStepBack)
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(if (isPlaying) StudioTheme.CoralAccent else StudioTheme.VideoIndigo)
+                        .clickable(onClick = onTogglePlay),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                        contentDescription = if (isPlaying) "Pause" else "Play",
+                        tint = Color.White,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                TransportIconButton(Icons.Default.FastForward, "+1 Frame", onStepForward)
+                TransportIconButton(Icons.Default.SkipNext, "End", onJumpEnd)
             }
 
+            // Right Edit Quick Actions (wrapped cleanly; never clipped on narrow layouts)
             Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(if (hasSelectedClip) StudioTheme.PanelElevated else StudioTheme.SidebarSurface)
-                    .border(
-                        1.dp,
-                        if (hasSelectedClip) StudioTheme.HairlineBright else StudioTheme.Hairline,
-                        RoundedCornerShape(8.dp)
-                    )
-                    .clickable(enabled = hasSelectedClip, onClick = onDuplicateSelected)
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                Icon(
-                    Icons.Default.ContentCopy,
-                    contentDescription = "Duplicate Clip",
-                    tint = if (hasSelectedClip) StudioTheme.AudioCyan else StudioTheme.TextMuted,
-                    modifier = Modifier.size(13.dp)
-                )
-                Text(
-                    "Dup",
-                    color = if (hasSelectedClip) StudioTheme.TextPrimary else StudioTheme.TextMuted,
-                    fontSize = 10.5.sp,
-                    fontWeight = FontWeight.Medium
-                )
-            }
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(StudioTheme.PanelElevated)
+                        .border(1.dp, StudioTheme.HairlineBright, RoundedCornerShape(8.dp))
+                        .clickable(onClick = onSplitAtPlayhead)
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(Icons.Default.ContentCut, contentDescription = "Split", tint = StudioTheme.TextPrimary, modifier = Modifier.size(14.dp))
+                    Text("Split", color = StudioTheme.TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                }
 
-            IconButton(
-                onClick = onToggleKeyframeAtPlayhead,
-                enabled = hasSelectedVisualClip,
-                modifier = Modifier.size(32.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Diamond,
-                    contentDescription = if (hasKeyframeAtPlayhead) "Remove Keyframe" else "Add Keyframe",
-                    tint = when {
-                        !hasSelectedVisualClip -> StudioTheme.TextMuted.copy(alpha = 0.4f)
-                        hasKeyframeAtPlayhead -> StudioTheme.WarnAmber
-                        else -> StudioTheme.TextSecondary
-                    },
-                    modifier = Modifier.size(16.dp)
-                )
-            }
-
-            IconButton(
-                onClick = onDeleteSelected,
-                enabled = hasSelectedClip,
-                modifier = Modifier.size(34.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.DeleteOutline,
-                    contentDescription = "Delete Clip",
-                    tint = if (hasSelectedClip) StudioTheme.ErrorRed else StudioTheme.TextMuted,
-                    modifier = Modifier.size(18.dp)
-                )
-            }
-
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(if (hasSelectedClip) StudioTheme.ErrorRed.copy(alpha = 0.14f) else StudioTheme.SidebarSurface)
-                    .border(
-                        1.dp,
-                        if (hasSelectedClip) StudioTheme.ErrorRed.copy(alpha = 0.65f) else StudioTheme.Hairline,
-                        RoundedCornerShape(8.dp)
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (hasSelectedClip) StudioTheme.PanelElevated else StudioTheme.SidebarSurface)
+                        .border(
+                            1.dp,
+                            if (hasSelectedClip) StudioTheme.HairlineBright else StudioTheme.Hairline,
+                            RoundedCornerShape(8.dp)
+                        )
+                        .clickable(enabled = hasSelectedClip, onClick = onDuplicateSelected)
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        Icons.Default.ContentCopy,
+                        contentDescription = "Duplicate Clip",
+                        tint = if (hasSelectedClip) StudioTheme.AudioCyan else StudioTheme.TextMuted,
+                        modifier = Modifier.size(13.dp)
                     )
-                    .clickable(enabled = hasSelectedClip, onClick = onRippleDeleteSelected)
-                    .padding(horizontal = 7.dp, vertical = 5.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(3.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Delete,
-                    contentDescription = "Ripple Delete",
-                    tint = if (hasSelectedClip) StudioTheme.ErrorRed else StudioTheme.TextMuted,
-                    modifier = Modifier.size(13.dp)
-                )
-                Text(
-                    "Ripple",
-                    color = if (hasSelectedClip) StudioTheme.ErrorRed else StudioTheme.TextMuted,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
-
-            Box(
-                modifier = Modifier
-                    .size(34.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(if (isLooping) StudioTheme.VideoIndigo.copy(alpha = 0.25f) else Color.Transparent)
-                    .border(
-                        1.dp,
-                        if (isLooping) StudioTheme.VideoIndigo else StudioTheme.Hairline,
-                        RoundedCornerShape(8.dp)
+                    Text(
+                        "Dup",
+                        color = if (hasSelectedClip) StudioTheme.TextPrimary else StudioTheme.TextMuted,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Medium
                     )
-                    .clickable(onClick = onToggleLoop),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Repeat,
-                    contentDescription = "Loop",
-                    tint = if (isLooping) StudioTheme.VideoIndigo else StudioTheme.TextSecondary,
-                    modifier = Modifier.size(16.dp)
-                )
+                }
+
+                IconButton(
+                    onClick = onToggleKeyframeAtPlayhead,
+                    enabled = hasSelectedVisualClip,
+                    modifier = Modifier.size(32.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Diamond,
+                        contentDescription = if (hasKeyframeAtPlayhead) "Remove Keyframe" else "Add Keyframe",
+                        tint = when {
+                            !hasSelectedVisualClip -> StudioTheme.TextMuted.copy(alpha = 0.4f)
+                            hasKeyframeAtPlayhead -> StudioTheme.WarnAmber
+                            else -> StudioTheme.TextSecondary
+                        },
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+
+                IconButton(
+                    onClick = onDeleteSelected,
+                    enabled = hasSelectedClip,
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.DeleteOutline,
+                        contentDescription = "Delete Clip",
+                        tint = if (hasSelectedClip) StudioTheme.ErrorRed else StudioTheme.TextMuted,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (hasSelectedClip) StudioTheme.ErrorRed.copy(alpha = 0.14f) else StudioTheme.SidebarSurface)
+                        .border(
+                            1.dp,
+                            if (hasSelectedClip) StudioTheme.ErrorRed.copy(alpha = 0.65f) else StudioTheme.Hairline,
+                            RoundedCornerShape(8.dp)
+                        )
+                        .clickable(enabled = hasSelectedClip, onClick = onRippleDeleteSelected)
+                        .padding(horizontal = 7.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Delete,
+                        contentDescription = "Ripple Delete",
+                        tint = if (hasSelectedClip) StudioTheme.ErrorRed else StudioTheme.TextMuted,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Text(
+                        "Ripple",
+                        color = if (hasSelectedClip) StudioTheme.ErrorRed else StudioTheme.TextMuted,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (isLooping) StudioTheme.VideoIndigo.copy(alpha = 0.25f) else Color.Transparent)
+                        .border(
+                            1.dp,
+                            if (isLooping) StudioTheme.VideoIndigo else StudioTheme.Hairline,
+                            RoundedCornerShape(8.dp)
+                        )
+                        .clickable(onClick = onToggleLoop),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Repeat,
+                        contentDescription = "Loop",
+                        tint = if (isLooping) StudioTheme.VideoIndigo else StudioTheme.TextSecondary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
             }
         }
     }
@@ -397,6 +412,7 @@ fun VideoTimelinePanel(
     val verticalScroll = rememberScrollState()
     var activeSnapGuideMs by remember { mutableStateOf<Long?>(null) }
     var activeDragGhost by remember { mutableStateOf<CrossTrackDragGhost?>(null) }
+    var isClipGestureActive by remember { mutableStateOf(false) }
     val videoLaneBands = remember { mutableStateMapOf<String, ClosedFloatingPointRange<Float>>() }
     val audioLaneBands = remember { mutableStateMapOf<String, ClosedFloatingPointRange<Float>>() }
 
@@ -507,10 +523,10 @@ fun VideoTimelinePanel(
                 .fillMaxWidth()
                 .weight(1f)
         ) {
-            // Left Track Headers Column
+            // Left Track Headers Column (widened to 128dp so V2/V3 never squeeze beside Delete)
             Column(
                 modifier = Modifier
-                    .width(108.dp)
+                    .width(128.dp)
                     .fillMaxHeight()
                     .background(StudioTheme.SidebarSurface)
             ) {
@@ -535,7 +551,7 @@ fun VideoTimelinePanel(
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .verticalScroll(verticalScroll)
+                        .verticalScroll(verticalScroll, enabled = !isClipGestureActive && activeDragGhost == null)
                 ) {
                     tracks.forEach { track ->
                         TrackHeaderCell(
@@ -601,7 +617,7 @@ fun VideoTimelinePanel(
                             } while (event.changes.any { it.pressed })
                         }
                     }
-                    .horizontalScroll(horizontalScroll)
+                    .horizontalScroll(horizontalScroll, enabled = !isClipGestureActive)
             ) {
                 Box(modifier = Modifier.width(laneWidthDp).fillMaxHeight()) {
                     Column(modifier = Modifier.fillMaxSize()) {
@@ -618,7 +634,7 @@ fun VideoTimelinePanel(
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .verticalScroll(verticalScroll, enabled = activeDragGhost == null)
+                                .verticalScroll(verticalScroll, enabled = !isClipGestureActive && activeDragGhost == null)
                         ) {
                             tracks.forEach { track ->
                                 val targetGhost = activeDragGhost?.takeIf { !it.isAudio && it.targetTrackId == track.id }
@@ -650,6 +666,7 @@ fun VideoTimelinePanel(
                                     onPreviewMove = { clipId, dstId, reqMs ->
                                         onPreviewMoveClip(clipId, dstId, reqMs, magneticSnap)
                                     },
+                                    onDragActiveChange = { isClipGestureActive = it },
                                     onSnapGuide = { guide -> activeSnapGuideMs = guide },
                                     onClearSnapGuide = {
                                         activeSnapGuideMs = null
@@ -698,6 +715,7 @@ fun VideoTimelinePanel(
                                     onPreviewMove = { clipId, dstId, reqMs ->
                                         onPreviewMoveAudioClip(clipId, dstId, reqMs, magneticSnap)
                                     },
+                                    onDragActiveChange = { isClipGestureActive = it },
                                     onSnapGuide = { guide -> activeSnapGuideMs = guide },
                                     onClearSnapGuide = {
                                         activeSnapGuideMs = null
@@ -765,9 +783,10 @@ private fun TrackHeaderCell(
             .background(StudioTheme.PanelSurface.copy(alpha = if (track.isVisible) 1f else 0.55f))
             .padding(horizontal = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         Row(
+            modifier = Modifier.weight(1f),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
@@ -781,11 +800,22 @@ private fun TrackHeaderCell(
                 text = track.name,
                 color = StudioTheme.TextPrimary,
                 fontSize = 11.sp,
-                fontWeight = FontWeight.Bold
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                softWrap = false
             )
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onToggleVisible, modifier = Modifier.size(26.dp)) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(24.dp)
+                    .clip(RoundedCornerShape(5.dp))
+                    .clickable(onClick = onToggleVisible),
+                contentAlignment = Alignment.Center
+            ) {
                 Icon(
                     imageVector = if (track.isVisible) Icons.Default.Visibility else Icons.Default.VisibilityOff,
                     contentDescription = "Visibility",
@@ -793,7 +823,13 @@ private fun TrackHeaderCell(
                     modifier = Modifier.size(14.dp)
                 )
             }
-            IconButton(onClick = onToggleLock, modifier = Modifier.size(26.dp)) {
+            Box(
+                modifier = Modifier
+                    .size(24.dp)
+                    .clip(RoundedCornerShape(5.dp))
+                    .clickable(onClick = onToggleLock),
+                contentAlignment = Alignment.Center
+            ) {
                 Icon(
                     imageVector = if (track.isLocked) Icons.Default.Lock else Icons.Default.LockOpen,
                     contentDescription = "Lock",
@@ -802,7 +838,13 @@ private fun TrackHeaderCell(
                 )
             }
             if (canDelete) {
-                IconButton(onClick = onDelete, modifier = Modifier.size(24.dp)) {
+                Box(
+                    modifier = Modifier
+                        .size(22.dp)
+                        .clip(RoundedCornerShape(5.dp))
+                        .clickable(onClick = onDelete),
+                    contentAlignment = Alignment.Center
+                ) {
                     Icon(
                         imageVector = Icons.Default.DeleteOutline,
                         contentDescription = "Delete Track",
@@ -905,6 +947,7 @@ private fun TrackLaneRow(
     onMoveClip: (String, String, Long) -> Unit,
     onPreviewDragGhost: (CrossTrackDragGhost?) -> Unit,
     onPreviewMove: (String, String, Long) -> NleTimelineEngine.ClipMovePreview?,
+    onDragActiveChange: (Boolean) -> Unit,
     onSnapGuide: (Long?) -> Unit,
     onClearSnapGuide: () -> Unit
 ) {
@@ -946,12 +989,17 @@ private fun TrackLaneRow(
             } else {
                 StudioTheme.VideoIndigo
             }
+            var clipRootPos by remember(clip.id, track.id) { mutableStateOf(Offset.Zero) }
+            val latestStartMs by rememberUpdatedState(clip.timelineStartMs)
+            val latestTitle by rememberUpdatedState(clip.title)
+            val latestDurationMs by rememberUpdatedState(clip.durationMs)
 
             Box(
                 modifier = Modifier
                     .offset { IntOffset(leftPx, 4) }
                     .width(widthDp)
                     .height(46.dp)
+                    .onGloballyPositioned { clipRootPos = it.positionInRoot() }
                     .alpha(if (clip.id == hiddenDraggedClipId) 0.30f else 1f)
                     .clip(RoundedCornerShape(8.dp))
                     .background(accentColor.copy(alpha = if (isSelected) 0.30f else 0.18f))
@@ -960,87 +1008,30 @@ private fun TrackLaneRow(
                         color = if (isSelected) StudioTheme.CoralAccent else accentColor.copy(alpha = 0.7f),
                         shape = RoundedCornerShape(8.dp)
                     )
-                    .pointerInput(clip.id, activeTool, pxPerMs) {
-                        detectTapGestures { localOffset ->
-                            if (activeTool == VideoLeftTool.RAZOR && !track.isLocked) {
-                                val tapMs = clip.timelineStartMs + (localOffset.x / pxPerMs).roundToLong()
-                                onSplitClipAt(clip.id, tapMs)
-                            } else {
-                                onSelectClip(clip.id)
-                            }
-                        }
-                    }
-                    .pointerInput(clip.id, track.isLocked, magneticSnap, pxPerMs) {
-                        if (track.isLocked) return@pointerInput
-                        var startMsAtDragBegin = clip.timelineStartMs
-                        var accumDx = 0f
-                        var accumDy = 0f
-                        var touchStartContentY = 0f
-                        var crossTrackEngaged = false
-                        var pendingGhost: CrossTrackDragGhost? = null
-                        detectDragGestures(
-                            onDragStart = { startOffset ->
-                                onSelectClip(clip.id)
-                                onBeginEdit()
-                                startMsAtDragBegin = clip.timelineStartMs
-                                accumDx = 0f
-                                accumDy = 0f
-                                crossTrackEngaged = false
-                                pendingGhost = null
-                                val bandStart = laneBands[track.id]?.start ?: 0f
-                                touchStartContentY = bandStart + 4f + startOffset.y
-                            },
-                            onDrag = { change, dragAmount ->
-                                change.consume()
-                                accumDx += dragAmount.x
-                                accumDy += dragAmount.y
-                                if (!crossTrackEngaged && abs(accumDy) >= verticalHysteresisPx) {
-                                    crossTrackEngaged = true
-                                }
-                                val reqMs = (startMsAtDragBegin + (accumDx / pxPerMs).roundToLong()).coerceAtLeast(0L)
-                                if (!crossTrackEngaged) {
-                                    pendingGhost = null
-                                    onPreviewDragGhost(null)
-                                    onMoveClip(clip.id, track.id, reqMs)
-                                } else {
-                                    val dstTrackId = resolveTargetLaneIdByY(
-                                        laneBands = laneBands,
-                                        contentY = touchStartContentY + accumDy,
-                                        fallbackId = track.id
-                                    )
-                                    val preview = onPreviewMove(clip.id, dstTrackId, reqMs)
-                                    if (preview != null) {
-                                        val ghost = CrossTrackDragGhost(
-                                            isAudio = false,
-                                            clipId = clip.id,
-                                            sourceTrackId = track.id,
-                                            targetTrackId = preview.targetTrackId,
-                                            targetTrackName = preview.targetTrackName,
-                                            title = clip.title,
-                                            durationMs = clip.durationMs,
-                                            resolvedStartMs = preview.resolvedStartMs,
-                                            isLockedTarget = preview.isTargetLocked
-                                        )
-                                        pendingGhost = ghost
-                                        onPreviewDragGhost(ghost)
-                                        onSnapGuide(preview.snapGuideMs)
-                                    }
-                                }
-                            },
-                            onDragEnd = {
-                                val ghost = pendingGhost
-                                pendingGhost = null
-                                if (ghost != null && !ghost.isLockedTarget) {
-                                    onMoveClip(clip.id, ghost.targetTrackId, ghost.resolvedStartMs)
-                                }
-                                onClearSnapGuide()
-                            },
-                            onDragCancel = {
-                                pendingGhost = null
-                                onClearSnapGuide()
-                            }
-                        )
-                    }
+                    .clipTapOrCrossTrackDrag(
+                        clipId = clip.id,
+                        trackId = track.id,
+                        isLocked = track.isLocked,
+                        isAudio = false,
+                        activeTool = activeTool,
+                        magneticSnap = magneticSnap,
+                        pxPerMs = pxPerMs,
+                        verticalHysteresisPx = verticalHysteresisPx,
+                        laneBands = laneBands,
+                        clipRootPosProvider = { clipRootPos },
+                        clipStartMsProvider = { latestStartMs },
+                        clipTitleProvider = { latestTitle },
+                        clipDurationMsProvider = { latestDurationMs },
+                        onDragActiveChange = onDragActiveChange,
+                        onSelectClip = onSelectClip,
+                        onSplitClipAt = onSplitClipAt,
+                        onBeginEdit = onBeginEdit,
+                        onMoveClip = onMoveClip,
+                        onPreviewDragGhost = onPreviewDragGhost,
+                        onPreviewMove = onPreviewMove,
+                        onSnapGuide = onSnapGuide,
+                        onClearSnapGuide = onClearSnapGuide
+                    )
             ) {
                 // Filmstrip or Sticker Strip Content
                 if (clip.kind == VisualClipKind.VIDEO && !clip.sourceUri.isNullOrBlank()) {
@@ -1258,6 +1249,7 @@ private fun AudioTrackHeaderCell(
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Row(
+            modifier = Modifier.weight(1f),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
@@ -1274,7 +1266,9 @@ private fun AudioTrackHeaderCell(
                 text = track.name,
                 color = StudioTheme.TextPrimary,
                 fontSize = 11.sp,
-                fontWeight = FontWeight.Bold
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                softWrap = false
             )
         }
         Row(
@@ -1334,6 +1328,7 @@ private fun AudioTrackLaneRow(
     onMoveAudioClip: (String, String, Long) -> Unit,
     onPreviewDragGhost: (CrossTrackDragGhost?) -> Unit,
     onPreviewMove: (String, String, Long) -> NleTimelineEngine.ClipMovePreview?,
+    onDragActiveChange: (Boolean) -> Unit,
     onSnapGuide: (Long?) -> Unit,
     onClearSnapGuide: () -> Unit
 ) {
@@ -1365,12 +1360,17 @@ private fun AudioTrackLaneRow(
             val widthDp = with(density) { widthPx.toDp() }
             val accent = if (clip.isVoiceover) StudioTheme.AudioEmerald else StudioTheme.AudioCyan
             val bodyAlpha = if (isEffectivelyMuted) 0.10f else if (isSelected) 0.30f else 0.18f
+            var clipRootPos by remember(clip.id, track.id) { mutableStateOf(Offset.Zero) }
+            val latestStartMs by rememberUpdatedState(clip.timelineStartMs)
+            val latestTitle by rememberUpdatedState(clip.title)
+            val latestDurationMs by rememberUpdatedState(clip.durationMs)
 
             Box(
                 modifier = Modifier
                     .offset { IntOffset(leftPx, 4) }
                     .width(widthDp)
                     .height(46.dp)
+                    .onGloballyPositioned { clipRootPos = it.positionInRoot() }
                     .alpha(if (clip.id == hiddenDraggedClipId) 0.30f else 1f)
                     .clip(RoundedCornerShape(8.dp))
                     .background(accent.copy(alpha = bodyAlpha))
@@ -1380,86 +1380,30 @@ private fun AudioTrackLaneRow(
                         shape = RoundedCornerShape(8.dp)
                     )
                     .testTag("audio_clip_${clip.id}")
-                    .pointerInput(clip.id, activeTool, pxPerMs) {
-                        detectTapGestures { localOffset ->
-                            if (activeTool == VideoLeftTool.RAZOR) {
-                                val tapMs = clip.timelineStartMs + (localOffset.x / pxPerMs).roundToLong()
-                                onSplitAudioClipAt(clip.id, tapMs)
-                            } else {
-                                onSelectAudioClip(clip.id)
-                            }
-                        }
-                    }
-                    .pointerInput(clip.id, magneticSnap, pxPerMs) {
-                        var startMsAtBegin = clip.timelineStartMs
-                        var accumDx = 0f
-                        var accumDy = 0f
-                        var touchStartContentY = 0f
-                        var crossTrackEngaged = false
-                        var pendingGhost: CrossTrackDragGhost? = null
-                        detectDragGestures(
-                            onDragStart = { startOffset ->
-                                onSelectAudioClip(clip.id)
-                                onBeginEdit()
-                                startMsAtBegin = clip.timelineStartMs
-                                accumDx = 0f
-                                accumDy = 0f
-                                crossTrackEngaged = false
-                                pendingGhost = null
-                                val bandStart = laneBands[track.id]?.start ?: 0f
-                                touchStartContentY = bandStart + 4f + startOffset.y
-                            },
-                            onDrag = { change, dragAmount ->
-                                change.consume()
-                                accumDx += dragAmount.x
-                                accumDy += dragAmount.y
-                                if (!crossTrackEngaged && abs(accumDy) >= verticalHysteresisPx) {
-                                    crossTrackEngaged = true
-                                }
-                                val reqMs = (startMsAtBegin + (accumDx / pxPerMs).roundToLong()).coerceAtLeast(0L)
-                                if (!crossTrackEngaged) {
-                                    pendingGhost = null
-                                    onPreviewDragGhost(null)
-                                    onMoveAudioClip(clip.id, track.id, reqMs)
-                                } else {
-                                    val dstTrackId = resolveTargetLaneIdByY(
-                                        laneBands = laneBands,
-                                        contentY = touchStartContentY + accumDy,
-                                        fallbackId = track.id
-                                    )
-                                    val preview = onPreviewMove(clip.id, dstTrackId, reqMs)
-                                    if (preview != null) {
-                                        val ghost = CrossTrackDragGhost(
-                                            isAudio = true,
-                                            clipId = clip.id,
-                                            sourceTrackId = track.id,
-                                            targetTrackId = preview.targetTrackId,
-                                            targetTrackName = preview.targetTrackName,
-                                            title = clip.title,
-                                            durationMs = clip.durationMs,
-                                            resolvedStartMs = preview.resolvedStartMs,
-                                            isLockedTarget = false
-                                        )
-                                        pendingGhost = ghost
-                                        onPreviewDragGhost(ghost)
-                                        onSnapGuide(preview.snapGuideMs)
-                                    }
-                                }
-                            },
-                            onDragEnd = {
-                                val ghost = pendingGhost
-                                pendingGhost = null
-                                if (ghost != null) {
-                                    onMoveAudioClip(clip.id, ghost.targetTrackId, ghost.resolvedStartMs)
-                                }
-                                onClearSnapGuide()
-                            },
-                            onDragCancel = {
-                                pendingGhost = null
-                                onClearSnapGuide()
-                            }
-                        )
-                    }
+                    .clipTapOrCrossTrackDrag(
+                        clipId = clip.id,
+                        trackId = track.id,
+                        isLocked = false,
+                        isAudio = true,
+                        activeTool = activeTool,
+                        magneticSnap = magneticSnap,
+                        pxPerMs = pxPerMs,
+                        verticalHysteresisPx = verticalHysteresisPx,
+                        laneBands = laneBands,
+                        clipRootPosProvider = { clipRootPos },
+                        clipStartMsProvider = { latestStartMs },
+                        clipTitleProvider = { latestTitle },
+                        clipDurationMsProvider = { latestDurationMs },
+                        onDragActiveChange = onDragActiveChange,
+                        onSelectClip = onSelectAudioClip,
+                        onSplitClipAt = onSplitAudioClipAt,
+                        onBeginEdit = onBeginEdit,
+                        onMoveClip = onMoveAudioClip,
+                        onPreviewDragGhost = onPreviewDragGhost,
+                        onPreviewMove = onPreviewMove,
+                        onSnapGuide = onSnapGuide,
+                        onClearSnapGuide = onClearSnapGuide
+                    )
             ) {
                 // Waveform peak bars + fade-in / fade-out envelope ramps
                 Canvas(modifier = Modifier.fillMaxSize().padding(vertical = 4.dp)) {
@@ -1578,6 +1522,163 @@ private fun AudioTrackLaneRow(
                 pxPerMs = pxPerMs,
                 accentColor = StudioTheme.AudioCyan
             )
+        }
+    }
+}
+
+private fun Modifier.clipTapOrCrossTrackDrag(
+    clipId: String,
+    trackId: String,
+    isLocked: Boolean,
+    isAudio: Boolean,
+    activeTool: VideoLeftTool,
+    magneticSnap: Boolean,
+    pxPerMs: Float,
+    verticalHysteresisPx: Float,
+    laneBands: Map<String, ClosedFloatingPointRange<Float>>,
+    clipRootPosProvider: () -> Offset,
+    clipStartMsProvider: () -> Long,
+    clipTitleProvider: () -> String,
+    clipDurationMsProvider: () -> Long,
+    onDragActiveChange: (Boolean) -> Unit,
+    onSelectClip: (String?) -> Unit,
+    onSplitClipAt: (String, Long) -> Unit,
+    onBeginEdit: () -> Unit,
+    onMoveClip: (String, String, Long) -> Unit,
+    onPreviewDragGhost: (CrossTrackDragGhost?) -> Unit,
+    onPreviewMove: (String, String, Long) -> NleTimelineEngine.ClipMovePreview?,
+    onSnapGuide: (Long?) -> Unit,
+    onClearSnapGuide: () -> Unit
+): Modifier = pointerInput(clipId, trackId, isLocked, activeTool, magneticSnap, pxPerMs) {
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false)
+        if (isLocked) {
+            val up = waitForUpOrCancellation()
+            if (up != null && !up.isConsumed) {
+                up.consume()
+                onSelectClip(clipId)
+            }
+            return@awaitEachGesture
+        }
+
+        // Disable parent horizontalScroll & verticalScroll immediately on clip touch-down so
+        // vertical cross-track drags and horizontal scrubbing never lose to scroll inertia.
+        onDragActiveChange(true)
+        var editBegan = false
+        var pendingGhost: CrossTrackDragGhost? = null
+        try {
+            var hadMultiTouch = currentEvent.changes.count { it.pressed } >= 2
+            val dragStart = awaitTouchSlopOrCancellation(down.id) { change, _ ->
+                if (currentEvent.changes.count { it.pressed } >= 2) {
+                    hadMultiTouch = true
+                    return@awaitTouchSlopOrCancellation
+                }
+                change.consume()
+            }
+
+            if (dragStart == null) {
+                val upEvent = currentEvent.changes.firstOrNull { it.id == down.id }
+                val isCleanTap = !hadMultiTouch && upEvent != null && !upEvent.pressed && !upEvent.isConsumed
+                if (isCleanTap) {
+                    upEvent.consume()
+                    if (activeTool == VideoLeftTool.RAZOR) {
+                        val tapMs = clipStartMsProvider() + (down.position.x / pxPerMs).roundToLong()
+                        onSplitClipAt(clipId, tapMs)
+                    } else {
+                        onSelectClip(clipId)
+                    }
+                } else if (currentEvent.changes.any { it.pressed && it.isConsumed }) {
+                    do {
+                        val ev = awaitPointerEvent()
+                    } while (ev.changes.any { it.pressed })
+                }
+                return@awaitEachGesture
+            }
+
+            if (hadMultiTouch || currentEvent.changes.count { it.pressed } >= 2) {
+                return@awaitEachGesture
+            }
+
+            onSelectClip(clipId)
+            onBeginEdit()
+            editBegan = true
+
+            val startMsAtBegin = clipStartMsProvider()
+            val bandStart = laneBands[trackId]?.start ?: 0f
+            val touchStartContentY = bandStart + 4f + down.position.y
+            val downRoot = clipRootPosProvider() + down.position
+            var crossTrackEngaged = false
+
+            fun processDragEvent(ev: PointerInputChange) {
+                val curRoot = clipRootPosProvider() + ev.position
+                val totalDx = curRoot.x - downRoot.x
+                val totalDy = curRoot.y - downRoot.y
+                if (!crossTrackEngaged && abs(totalDy) >= verticalHysteresisPx) {
+                    crossTrackEngaged = true
+                }
+                val reqMs = (startMsAtBegin + (totalDx / pxPerMs).roundToLong()).coerceAtLeast(0L)
+                if (!crossTrackEngaged) {
+                    pendingGhost = null
+                    onPreviewDragGhost(null)
+                    onMoveClip(clipId, trackId, reqMs)
+                } else {
+                    val dstTrackId = resolveTargetLaneIdByY(
+                        laneBands = laneBands,
+                        contentY = touchStartContentY + totalDy,
+                        fallbackId = trackId
+                    )
+                    val preview = onPreviewMove(clipId, dstTrackId, reqMs)
+                    if (preview != null) {
+                        val ghost = CrossTrackDragGhost(
+                            isAudio = isAudio,
+                            clipId = clipId,
+                            sourceTrackId = trackId,
+                            targetTrackId = preview.targetTrackId,
+                            targetTrackName = preview.targetTrackName,
+                            title = clipTitleProvider(),
+                            durationMs = clipDurationMsProvider(),
+                            resolvedStartMs = preview.resolvedStartMs,
+                            isLockedTarget = preview.isTargetLocked
+                        )
+                        pendingGhost = ghost
+                        onPreviewDragGhost(ghost)
+                        onSnapGuide(preview.snapGuideMs)
+                    }
+                }
+            }
+
+            processDragEvent(dragStart)
+
+            var activePointerId = dragStart.id
+            while (true) {
+                val next = awaitDragOrCancellation(activePointerId)
+                if (next == null) {
+                    val lastChange = currentEvent.changes.firstOrNull { it.id == activePointerId }
+                    val cancelled = lastChange == null || (lastChange.isConsumed && lastChange.pressed)
+                    if (cancelled) pendingGhost = null
+                    break
+                }
+                if (currentEvent.changes.count { it.pressed } >= 2) {
+                    pendingGhost = null
+                    break
+                }
+                next.consume()
+                processDragEvent(next)
+                activePointerId = next.id
+            }
+
+            val ghost = pendingGhost
+            pendingGhost = null
+            if (ghost != null && !ghost.isLockedTarget) {
+                onMoveClip(clipId, ghost.targetTrackId, ghost.resolvedStartMs)
+            }
+        } finally {
+            if (editBegan) {
+                onClearSnapGuide()
+            } else {
+                onPreviewDragGhost(null)
+            }
+            onDragActiveChange(false)
         }
     }
 }

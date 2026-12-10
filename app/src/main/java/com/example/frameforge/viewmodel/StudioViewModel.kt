@@ -467,13 +467,26 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     fun undo() {
         val res = paintingController.undo(_project.value) ?: return
         _project.value = res.first
+        reconcileSelectedClipsAfterHistory(res.first)
         showStatus("Undo ${res.second}")
     }
 
     fun redo() {
         val res = paintingController.redo(_project.value) ?: return
         _project.value = res.first
+        reconcileSelectedClipsAfterHistory(res.first)
         showStatus("Redo ${res.second}")
+    }
+
+    private fun reconcileSelectedClipsAfterHistory(proj: AnimationProject) {
+        val selVideoId = _selectedNleClipId.value
+        if (selVideoId != null && proj.videoTracks.none { t -> t.clips.any { it.id == selVideoId } }) {
+            _selectedNleClipId.value = proj.videoTracks.firstNotNullOfOrNull { it.clips.firstOrNull()?.id }
+        }
+        val selAudioId = _selectedAudioClipId.value
+        if (selAudioId != null && proj.audioTracks.none { t -> t.clips.any { it.id == selAudioId } }) {
+            _selectedAudioClipId.value = proj.audioTracks.firstNotNullOfOrNull { it.clips.firstOrNull()?.id }
+        }
     }
 
     fun showStatus(msg: String) {
