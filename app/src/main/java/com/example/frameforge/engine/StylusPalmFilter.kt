@@ -3,6 +3,93 @@ package com.example.frameforge.engine
 import android.view.MotionEvent
 import com.example.frameforge.model.PalmRejectionMode
 import com.example.frameforge.ui.a2.FingerTouchMode
+import kotlin.math.abs
+import kotlin.math.round
+
+enum class PenButtonAction(val label: String) {
+    ERASER("Eraser"),
+    EYEDROPPER("Eyedropper"),
+    NONE("Disabled")
+}
+
+enum class TemporaryToolTarget {
+    ERASER,
+    EYEDROPPER
+}
+
+/**
+ * Resolves temporary tool overrides from stylus tail eraser or barrel buttons
+ * (ported from BangniDraw's StylusToolPolicy).
+ */
+object StylusToolPolicy {
+    fun resolve(
+        toolType: Int,
+        buttonState: Int,
+        penButtonAction: PenButtonAction
+    ): TemporaryToolTarget? {
+        if (toolType == MotionEvent.TOOL_TYPE_ERASER) {
+            return TemporaryToolTarget.ERASER
+        }
+        if (toolType != MotionEvent.TOOL_TYPE_STYLUS) return null
+        val barrelPressed = (buttonState and (MotionEvent.BUTTON_STYLUS_PRIMARY or MotionEvent.BUTTON_STYLUS_SECONDARY)) != 0
+        if (!barrelPressed) return null
+        return when (penButtonAction) {
+            PenButtonAction.ERASER -> TemporaryToolTarget.ERASER
+            PenButtonAction.EYEDROPPER -> TemporaryToolTarget.EYEDROPPER
+            PenButtonAction.NONE -> null
+        }
+    }
+}
+
+/**
+ * Degree-based canvas rotation snap with 3° entry / 5° exit hysteresis
+ * (ported from BangniDraw's RotationSnap) so 2-finger paper rotation never jitters at 0°/90°.
+ */
+class RotationSnap(
+    var snapRightAngles: Boolean = true
+) {
+    var isSnapped: Boolean = false
+        private set
+
+    var rawDegrees: Float = 0f
+        private set
+
+    var justEntered: Boolean = false
+        private set
+
+    fun update(rawAngleDegrees: Float): Float {
+        val before = isSnapped
+        rawDegrees = normalizeDegrees(rawAngleDegrees)
+        val target = nearestTarget(rawDegrees)
+        val dist = abs(normalizeDegrees(rawDegrees - target))
+        isSnapped = if (isSnapped) dist <= SNAP_OUT_DEG else dist <= SNAP_IN_DEG
+        justEntered = !before && isSnapped
+        return if (isSnapped) target else rawDegrees
+    }
+
+    fun reset() {
+        isSnapped = false
+        justEntered = false
+        rawDegrees = 0f
+    }
+
+    private fun nearestTarget(deg: Float): Float {
+        if (!snapRightAngles) return 0f
+        return normalizeDegrees(round(deg / 90f) * 90f)
+    }
+
+    companion object {
+        const val SNAP_IN_DEG = 3.0f
+        const val SNAP_OUT_DEG = 5.0f
+
+        fun normalizeDegrees(deg: Float): Float {
+            var a = deg % 360f
+            if (a <= -180f) a += 360f
+            if (a > 180f) a -= 360f
+            return if (a == -0f) 0f else a
+        }
+    }
+}
 
 /**
  * Pure Kotlin pointer classifier for stylus drawing vs resting palm rejection.

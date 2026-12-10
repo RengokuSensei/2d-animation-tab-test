@@ -13,10 +13,13 @@ import com.example.frameforge.audio.MicRecorder
 import com.example.frameforge.audio.WaveformPeaks
 import com.example.frameforge.engine.DrawingEngine
 import com.example.frameforge.engine.InverseKinematics
+import com.example.frameforge.engine.PenButtonAction
 import com.example.frameforge.engine.ProceduralMotion
 import com.example.frameforge.export.ProjectMediaStore
 import com.example.frameforge.export.ProjectStorage
 import com.example.frameforge.log.AppLogger
+import com.example.frameforge.model.SymmetryMode
+import com.example.frameforge.painting.PaintingController
 import com.example.frameforge.model.A2VideoClip
 import com.example.frameforge.model.NleAudioClip
 import com.example.frameforge.model.NleAudioTrack
@@ -410,23 +413,22 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
     val autoAdvanceState: StateFlow<AutoAdvanceState> = autoAdvanceController.state
 
-    // Undo / Redo history
-    private val undoStack = Stack<AnimationProject>()
-    private val redoStack = Stack<AnimationProject>()
-    private val _canUndoFlow = MutableStateFlow(false)
-    val canUndoFlow: StateFlow<Boolean> = _canUndoFlow.asStateFlow()
-    private val _canRedoFlow = MutableStateFlow(false)
-    val canRedoFlow: StateFlow<Boolean> = _canRedoFlow.asStateFlow()
+    // Focused UI-3 Painting & Cel-Delta History Controller
+    val paintingController = PaintingController()
+    val canUndoFlow: StateFlow<Boolean> = paintingController.canUndo
+    val canRedoFlow: StateFlow<Boolean> = paintingController.canRedo
+
+    val symmetryMode: StateFlow<SymmetryMode> = paintingController.symmetryMode
+    val fillTolerance: StateFlow<Int> = paintingController.fillTolerance
+    val fillCloseGapPx: StateFlow<Int> = paintingController.fillCloseGapPx
+    val fillSampleAllLayers: StateFlow<Boolean> = paintingController.fillSampleAllLayers
+    val penButtonAction: StateFlow<PenButtonAction> = paintingController.penButtonAction
+    val snapRightAngles: StateFlow<Boolean> = paintingController.snapRightAngles
 
     private var playbackJob: Job? = null
 
     init {
         refreshSavedProjects()
-    }
-
-    private fun syncUndoRedoState() {
-        _canUndoFlow.value = undoStack.isNotEmpty()
-        _canRedoFlow.value = redoStack.isNotEmpty()
     }
 
     private fun createInitialProject(): AnimationProject {
@@ -452,30 +454,19 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun pushHistory() {
-        undoStack.push(_project.value)
-        redoStack.clear()
-        if (undoStack.size > 30) {
-            undoStack.removeAt(0)
-        }
-        syncUndoRedoState()
+        paintingController.recordProjectSnapshot(_project.value)
     }
 
     fun undo() {
-        if (undoStack.isNotEmpty()) {
-            redoStack.push(_project.value)
-            _project.value = undoStack.pop()
-            syncUndoRedoState()
-            showStatus("Undo")
-        }
+        val res = paintingController.undo(_project.value) ?: return
+        _project.value = res.first
+        showStatus("Undo ${res.second}")
     }
 
     fun redo() {
-        if (redoStack.isNotEmpty()) {
-            undoStack.push(_project.value)
-            _project.value = redoStack.pop()
-            syncUndoRedoState()
-            showStatus("Redo")
-        }
+        val res = paintingController.redo(_project.value) ?: return
+        _project.value = res.first
+        showStatus("Redo ${res.second}")
     }
 
     fun showStatus(msg: String) {
@@ -518,17 +509,30 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     // --- Drawing Stroke Handling ---
-    fun startStroke(x: Float, y: Float, pressure: Float) {
+    fun startStroke(x: Float, y: Float, pressure: Float, overrideTool: ToolType? = null) {
+        val activeLayer = _project.value.layers.find { it.id == _activeLayerId.value }
+        if (activeLayer?.isLocked == true) {
+            showStatus("Layer is locked")
+            return
+        }
         autoAdvanceController.onStrokeStarted()
+        val effectiveTool = overrideTool ?: _currentTool.value
         val stroke = DrawingStroke(
             points = listOf(StrokePoint(x, y, pressure)),
             colorArgb = _brushColor.value.toArgb(),
-            toolType = _currentTool.value,
+            toolType = effectiveTool,
             size = _brushSize.value,
             opacity = _brushOpacity.value,
-            smoothing = _brushSmoothing.value
+            smoothing = _brushSmoothing.value,
+            isAlphaClipped = activeLayer?.isAlphaLocked == true &&
+                effectiveTool != ToolType.ERASER &&
+                effectiveTool != ToolType.SOFT_ERASER
         )
         _currentStroke.value = stroke
+    }
+
+    fun cancelStroke() {
+        _currentStroke.value = null
     }
 
     fun updateStroke(x: Float, y: Float, pressure: Float) {
@@ -550,14 +554,15 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         _currentStroke.value = null
         if (stroke.points.isEmpty()) return
 
-        pushHistory()
-
-        val recognizedPoints = if (_isShapeRecognitionEnabled.value) {
+        val recognizedPoints = if (_isShapeRecognitionEnabled.value &&
+            stroke.toolType != ToolType.ERASER &&
+            stroke.toolType != ToolType.SOFT_ERASER
+        ) {
             DrawingEngine.recognizeShape(stroke.points)
         } else null
 
         if (recognizedPoints != null) {
-            showStatus("✨ Snapped to Geometric Shape")
+            showStatus("Snapped to Geometric Shape")
         }
 
         val smoothedPoints = recognizedPoints ?: DrawingEngine.smoothPoints(stroke.points, stroke.smoothing)
@@ -565,27 +570,73 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
         val frame = _currentFrame.value
         val layerId = _activeLayerId.value
-
         _project.update { p ->
-            val existingCel = p.cels.find { it.frameIndex == frame && it.layerId == layerId }
-            val newCels = p.cels.toMutableList()
-            if (existingCel != null) {
-                val updatedCel = existingCel.copy(strokes = existingCel.strokes + finalStroke)
-                val idx = newCels.indexOf(existingCel)
-                newCels[idx] = updatedCel
-            } else {
-                newCels.add(
-                    DrawingCel(
-                        frameIndex = frame,
-                        layerId = layerId,
-                        strokes = listOf(finalStroke)
-                    )
-                )
-            }
-            p.copy(cels = newCels, updatedAt = System.currentTimeMillis())
+            paintingController.commitStrokeWithHistory(
+                project = p,
+                frameIndex = frame,
+                layerId = layerId,
+                baseStroke = finalStroke
+            )
         }
 
         autoAdvanceController.onStrokeCompleted(finalStroke)
+    }
+
+    // --- UI-3 Painting Extensions (Symmetry, Close-Gap Fill, Alpha Lock, Stylus) ---
+    fun setSymmetryMode(mode: SymmetryMode) {
+        paintingController.setSymmetryMode(mode)
+        showStatus("Symmetry: ${mode.label}")
+    }
+
+    fun cycleSymmetryMode() {
+        val next = paintingController.cycleSymmetryMode()
+        showStatus("Symmetry: ${next.label}")
+    }
+
+    fun setFillTolerance(tolerance: Int) = paintingController.setFillTolerance(tolerance)
+    fun setFillCloseGapPx(gapPx: Int) = paintingController.setFillCloseGapPx(gapPx)
+    fun setFillSampleAllLayers(sampleAll: Boolean) = paintingController.setFillSampleAllLayers(sampleAll)
+    fun setPenButtonAction(action: PenButtonAction) {
+        paintingController.setPenButtonAction(action)
+        showStatus("Stylus Button: ${action.label}")
+    }
+    fun setSnapRightAngles(enabled: Boolean) = paintingController.setSnapRightAngles(enabled)
+
+    fun applyScanlineFloodFill(docX: Float, docY: Float) {
+        val snapshot = _project.value
+        val frame = _currentFrame.value
+        val layerId = _activeLayerId.value
+        val fillColor = _brushColor.value.toArgb()
+        val fillOpacity = _brushOpacity.value
+        val activeLayer = snapshot.layers.find { it.id == layerId }
+        if (activeLayer?.isLocked == true) {
+            showStatus("Layer is locked")
+            return
+        }
+        viewModelScope.launch {
+            val fillStroke = paintingController.computeFloodFillStroke(
+                project = snapshot,
+                frameIndex = frame,
+                activeLayerId = layerId,
+                docX = docX,
+                docY = docY,
+                fillColorArgb = fillColor,
+                opacity = fillOpacity
+            )
+            if (fillStroke != null) {
+                _project.update { current ->
+                    paintingController.commitStrokeWithHistory(
+                        project = current,
+                        frameIndex = frame,
+                        layerId = layerId,
+                        baseStroke = fillStroke
+                    )
+                }
+                showStatus("ColorDrop Fill (${fillStroke.fillRects.size} spans)")
+            } else {
+                showStatus("No fillable area at tap")
+            }
+        }
     }
 
     // --- Frame & Playback ---
@@ -666,6 +717,13 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun cyclePlaybackMode() {
+        val modes = PlaybackMode.entries
+        val next = modes[(_playbackMode.value.ordinal + 1) % modes.size]
+        _playbackMode.value = next
+        showStatus("Playback: ${next.name.lowercase().replaceFirstChar { it.uppercase() }}")
+    }
+
     fun stopPlayback() {
         _isPlaying.value = false
         playbackJob?.cancel()
@@ -722,16 +780,24 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun clearCurrentCel() {
-        pushHistory()
         val frame = _currentFrame.value
         val layerId = _activeLayerId.value
         _project.update { p ->
-            val updated = p.cels.map {
-                if (it.frameIndex == frame && it.layerId == layerId) it.copy(strokes = emptyList()) else it
-            }
-            p.copy(cels = updated)
+            paintingController.clearCelWithHistory(p, frame, layerId)
         }
         showStatus("Cleared cel on active layer")
+    }
+
+    fun setCelHoldDuration(frameIndex: Int, holdDuration: Int) {
+        val clamped = holdDuration.coerceIn(1, 24)
+        pushHistory()
+        _project.update { p ->
+            val updated = p.cels.map {
+                if (it.frameIndex == frameIndex) it.copy(holdDuration = clamped) else it
+            }
+            p.copy(cels = updated, updatedAt = System.currentTimeMillis())
+        }
+        showStatus("Frame ${frameIndex + 1} Hold: ${clamped}f")
     }
 
     fun deleteCurrentFrame() {
@@ -791,6 +857,32 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             p.copy(layers = p.layers.map {
                 if (it.id == layerId) it.copy(isLocked = !it.isLocked) else it
             })
+        }
+    }
+
+    fun toggleLayerAlphaLock(layerId: String) {
+        _project.update { p ->
+            p.copy(layers = p.layers.map {
+                if (it.id == layerId) it.copy(isAlphaLocked = !it.isAlphaLocked) else it
+            })
+        }
+        val locked = _project.value.layers.find { it.id == layerId }?.isAlphaLocked == true
+        showStatus(if (locked) "Alpha Lock ON (SRC_ATOP)" else "Alpha Lock OFF")
+    }
+
+    fun renameLayer(layerId: String, newName: String) {
+        val trimmed = newName.trim().ifEmpty { return }
+        _project.update { p ->
+            p.copy(layers = p.layers.map {
+                if (it.id == layerId) it.copy(name = trimmed) else it
+            })
+        }
+    }
+
+    fun moveLayer(fromIndex: Int, toIndex: Int) {
+        pushHistory()
+        _project.update { p ->
+            p.copy(layers = PaintingController.reorderLayer(p.layers, fromIndex, toIndex))
         }
     }
 
@@ -970,9 +1062,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             if (loaded.layers.isNotEmpty()) {
                 _activeLayerId.value = loaded.layers.first().id
             }
-            undoStack.clear()
-            redoStack.clear()
-            syncUndoRedoState()
+            paintingController.clearHistory()
             showStatus("Loaded project: ${loaded.name}")
         }
     }
@@ -1047,9 +1137,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         _selectedNleClipId.value = null
         _selectedAudioClipId.value = null
         _activeLayerId.value = newProj.layers.first().id
-        undoStack.clear()
-        redoStack.clear()
-        syncUndoRedoState()
+        paintingController.clearHistory()
         showStatus("Created ${projectType.label}: ${newProj.name}")
     }
 

@@ -1,17 +1,26 @@
 package com.example
 
 import android.graphics.Bitmap
+import androidx.compose.ui.graphics.toArgb
 import com.example.frameforge.ai.AiMotionAssistant
 import com.example.frameforge.engine.DrawingEngine
 import com.example.frameforge.engine.InverseKinematics
 import com.example.frameforge.engine.ProceduralMotion
+import com.example.frameforge.export.ProjectStorage
 import com.example.frameforge.model.A2VideoClip
+import com.example.frameforge.model.AnimationLayer
+import com.example.frameforge.model.BlendModeType
 import com.example.frameforge.model.BonePose
+import com.example.frameforge.model.DrawingCel
+import com.example.frameforge.model.DrawingStroke
+import com.example.frameforge.model.ProjectType
 import com.example.frameforge.model.SkeletonRig
 import com.example.frameforge.model.StrokePoint
+import com.example.frameforge.model.ToolType
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -1967,6 +1976,338 @@ class FrameForgeUnitTest {
                 useMedia3Export = true
             )
         )
+    }
+
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    @Test
+    fun testScanlineFillEngineAndCloseGapBridging() {
+        val w = 120
+        val h = 120
+        val bmp = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
+        bmp.eraseColor(android.graphics.Color.TRANSPARENT)
+        val canvas = android.graphics.Canvas(bmp)
+        val ink = android.graphics.Paint().apply {
+            color = android.graphics.Color.BLACK
+            strokeWidth = 3f
+            style = android.graphics.Paint.Style.STROKE
+            isAntiAlias = false
+        }
+        // Draw box from (30,30) to (90,90) with a 3px pinhole gap on the right wall at y=58..60
+        canvas.drawLine(30f, 30f, 90f, 30f, ink)
+        canvas.drawLine(30f, 90f, 90f, 90f, ink)
+        canvas.drawLine(30f, 30f, 30f, 90f, ink)
+        canvas.drawLine(90f, 30f, 90f, 57f, ink)
+        canvas.drawLine(90f, 61f, 90f, 90f, ink)
+
+        // Without Close-Gap (0px), fill leaks outside the box into (10,10)
+        val leakedRects = com.example.frameforge.painting.ScanlineFillEngine.computeFillRects(
+            referenceBitmap = bmp,
+            seedX = 60,
+            seedY = 60,
+            fillColor = android.graphics.Color.RED,
+            tolerance = 24,
+            closeGapPx = 0
+        )
+        assertTrue(leakedRects.any { it.left <= 10 && it.top <= 10 })
+
+        // With Close-Gap = 3px, fill stays strictly bounded inside [30..90] and never touches (10,10)
+        val sealedRects = com.example.frameforge.painting.ScanlineFillEngine.computeFillRects(
+            referenceBitmap = bmp,
+            seedX = 60,
+            seedY = 60,
+            fillColor = android.graphics.Color.RED,
+            tolerance = 24,
+            closeGapPx = 3
+        )
+        assertTrue("Close-Gap fill should produce non-empty FillRects", sealedRects.isNotEmpty())
+        assertTrue(sealedRects.all { it.left >= 29 && it.right <= 92 && it.top >= 29 && it.bottom <= 92 })
+        bmp.recycle()
+    }
+
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    @Test
+    fun testLayerIsolationPreventsEraserBleedAndHonorsAlphaLock() {
+        val layer0 = AnimationLayer(id = "l0", name = "Base", isVisible = true)
+        val layer1 = AnimationLayer(id = "l1", name = "Top", isVisible = true, isAlphaLocked = true)
+
+        val baseFill = DrawingStroke(
+            points = listOf(StrokePoint(0f, 0f)),
+            colorArgb = android.graphics.Color.BLUE,
+            toolType = ToolType.FILL,
+            size = 1f,
+            fillRects = listOf(com.example.frameforge.model.FillRect(0, 0, 100, 100))
+        )
+        val topPaint = DrawingStroke(
+            points = listOf(StrokePoint(20f, 50f), StrokePoint(80f, 50f)),
+            colorArgb = android.graphics.Color.RED,
+            toolType = ToolType.PEN,
+            size = 20f
+        )
+        val topEraseCenter = DrawingStroke(
+            points = listOf(StrokePoint(50f, 40f), StrokePoint(50f, 60f)),
+            colorArgb = android.graphics.Color.TRANSPARENT,
+            toolType = ToolType.ERASER,
+            size = 12f
+        )
+        // Alpha-clipped stroke spanning across the entire top layer (0..100, y=50)
+        val clippedGreen = DrawingStroke(
+            points = listOf(StrokePoint(5f, 50f), StrokePoint(95f, 50f)),
+            colorArgb = android.graphics.Color.GREEN,
+            toolType = ToolType.PEN,
+            size = 10f,
+            isAlphaClipped = true
+        )
+
+        val out = DrawingEngine.compositeFrame(
+            width = 100,
+            height = 100,
+            frameIndex = 0,
+            layers = listOf(layer0, layer1),
+            cels = listOf(
+                DrawingCel(frameIndex = 0, layerId = "l0", strokes = listOf(baseFill)),
+                DrawingCel(frameIndex = 0, layerId = "l1", strokes = listOf(topPaint, topEraseCenter, clippedGreen))
+            ),
+            backgroundColor = android.graphics.Color.WHITE
+        )
+
+        // Erased spot on Layer 1 at (50,50) MUST reveal Layer 0 BLUE — NOT punch a black/white hole!
+        assertEquals(android.graphics.Color.BLUE, out.getPixel(50, 50))
+        // Alpha-clipped Green stroke painted on Layer 1 MUST land on Red pixels (e.g. (30,50))
+        assertEquals(android.graphics.Color.GREEN, out.getPixel(30, 50))
+        // Alpha-clipped Green stroke MUST NOT spill outside Layer 1's alpha at (8,50) — Layer 0 BLUE remains!
+        assertEquals(android.graphics.Color.BLUE, out.getPixel(8, 50))
+        out.recycle()
+    }
+
+    @Test
+    fun testSandwichPolicyAndLayerSandwichCacheInvalidation() {
+        val l0 = AnimationLayer(id = "l0", name = "L0", blendMode = BlendModeType.NORMAL)
+        val l1 = AnimationLayer(id = "l1", name = "L1", blendMode = BlendModeType.NORMAL)
+        val l2 = AnimationLayer(id = "l2", name = "L2", blendMode = BlendModeType.MULTIPLY)
+
+        assertTrue(com.example.frameforge.painting.SandwichPolicy.aboveIsCacheable(listOf(l0, l1, l2.copy(blendMode = BlendModeType.NORMAL)), 0))
+        assertFalse(com.example.frameforge.painting.SandwichPolicy.aboveIsCacheable(listOf(l0, l1, l2), 0))
+
+        assertEquals(
+            com.example.frameforge.painting.SandwichPolicy.Stale.NEITHER,
+            com.example.frameforge.painting.SandwichPolicy.stale(
+                com.example.frameforge.painting.SandwichPolicy.Op.StrokeCommit,
+                activeIndex = 1
+            )
+        )
+        assertEquals(
+            com.example.frameforge.painting.SandwichPolicy.Stale.BELOW,
+            com.example.frameforge.painting.SandwichPolicy.stale(
+                com.example.frameforge.painting.SandwichPolicy.Op.Add,
+                activeIndex = 1
+            )
+        )
+        assertEquals(
+            com.example.frameforge.painting.SandwichPolicy.Stale.BOTH,
+            com.example.frameforge.painting.SandwichPolicy.stale(
+                com.example.frameforge.painting.SandwichPolicy.Op.Select(2),
+                activeIndex = 1
+            )
+        )
+    }
+
+    @Test
+    fun testStylusToolPolicyAndRotationSnapHysteresis() {
+        assertEquals(
+            com.example.frameforge.engine.TemporaryToolTarget.ERASER,
+            com.example.frameforge.engine.StylusToolPolicy.resolve(
+                toolType = android.view.MotionEvent.TOOL_TYPE_ERASER,
+                buttonState = android.view.MotionEvent.BUTTON_STYLUS_PRIMARY,
+                penButtonAction = com.example.frameforge.engine.PenButtonAction.EYEDROPPER
+            )
+        )
+        assertEquals(
+            com.example.frameforge.engine.TemporaryToolTarget.EYEDROPPER,
+            com.example.frameforge.engine.StylusToolPolicy.resolve(
+                toolType = android.view.MotionEvent.TOOL_TYPE_STYLUS,
+                buttonState = android.view.MotionEvent.BUTTON_STYLUS_PRIMARY,
+                penButtonAction = com.example.frameforge.engine.PenButtonAction.EYEDROPPER
+            )
+        )
+        assertNull(
+            com.example.frameforge.engine.StylusToolPolicy.resolve(
+                toolType = android.view.MotionEvent.TOOL_TYPE_FINGER,
+                buttonState = android.view.MotionEvent.BUTTON_STYLUS_PRIMARY,
+                penButtonAction = com.example.frameforge.engine.PenButtonAction.ERASER
+            )
+        )
+
+        val snap = com.example.frameforge.engine.RotationSnap(snapRightAngles = true)
+        assertEquals(0f, snap.update(2.4f), 0.001f)
+        assertTrue(snap.justEntered)
+        assertTrue(snap.isSnapped)
+        // Within 5° exit band: remains snapped without re-triggering entry haptic
+        assertEquals(0f, snap.update(4.3f), 0.001f)
+        assertFalse(snap.justEntered)
+        assertTrue(snap.isSnapped)
+        // Beyond 5°: releases cleanly
+        assertEquals(6.2f, snap.update(6.2f), 0.001f)
+        assertFalse(snap.isSnapped)
+        // 90° snap
+        assertEquals(90f, snap.update(88.5f), 0.001f)
+    }
+
+    @Test
+    fun testSymmetryMathCelUndoAndFillSerializationRoundTrip() {
+        val base = DrawingStroke(
+            id = "s1",
+            points = listOf(StrokePoint(100f, 200f), StrokePoint(150f, 250f)),
+            colorArgb = android.graphics.Color.MAGENTA,
+            toolType = ToolType.PEN,
+            size = 8f,
+            isAlphaClipped = true,
+            fillRects = listOf(com.example.frameforge.model.FillRect(10, 20, 40, 60))
+        )
+
+        val quad = com.example.frameforge.painting.SymmetryMath.generateMirroredStrokes(
+            base = base,
+            docWidth = 1000,
+            docHeight = 1000,
+            mode = com.example.frameforge.model.SymmetryMode.QUADRANT
+        )
+        assertEquals(4, quad.size)
+        assertEquals(900f, quad[1].points[0].x, 0.01f)
+        assertEquals(800f, quad[2].points[0].y, 0.01f)
+
+        val radial = com.example.frameforge.painting.SymmetryMath.generateMirroredStrokes(
+            base = base,
+            docWidth = 1000,
+            docHeight = 1000,
+            mode = com.example.frameforge.model.SymmetryMode.RADIAL_6
+        )
+        assertEquals(6, radial.size)
+
+        // Cel-scoped Undo/Redo + Storage Round-trip
+        val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.app.Application>()
+        val vm = com.example.frameforge.viewmodel.StudioViewModel(app)
+        vm.createNewProject("Paint Roundtrip", 1280, 720, 24, 12, ProjectType.DRAW)
+        vm.setSymmetryMode(com.example.frameforge.model.SymmetryMode.VERTICAL)
+        vm.startStroke(100f, 100f, 0.8f)
+        vm.updateStroke(180f, 160f, 0.9f)
+        vm.finishStroke()
+
+        val layerId = vm.activeLayerId.value
+        val celAfterStroke = vm.project.value.cels.find { it.frameIndex == 0 && it.layerId == layerId }
+        assertEquals(2, celAfterStroke?.strokes?.size)
+        assertTrue(vm.canUndoFlow.value)
+
+        vm.undo()
+        val celAfterUndo = vm.project.value.cels.find { it.frameIndex == 0 && it.layerId == layerId }
+        assertEquals(0, celAfterUndo?.strokes?.size ?: 0)
+        assertTrue(vm.canRedoFlow.value)
+
+        vm.redo()
+        assertEquals(2, vm.project.value.cels.find { it.frameIndex == 0 && it.layerId == layerId }?.strokes?.size)
+
+        // Persist FillRect + isAlphaClipped round-trip
+        val storage = ProjectStorage(app)
+        val fillProj = vm.project.value.copy(
+            cels = listOf(DrawingCel(frameIndex = 0, layerId = layerId, strokes = listOf(base)))
+        )
+        val json = storage.serializeProject(fillProj)
+        val loaded = storage.deserializeProject(json)
+        val loadedStroke = loaded.cels.first().strokes.first()
+        assertTrue(loadedStroke.isAlphaClipped)
+        assertEquals(1, loadedStroke.fillRects.size)
+        assertEquals(com.example.frameforge.model.FillRect(10, 20, 40, 60), loadedStroke.fillRects.first())
+    }
+
+    @Test
+    fun testColorMathHsvHexAndHarmonies() {
+        val coral = androidx.compose.ui.graphics.Color(0xFFE87148)
+        val hex = com.example.frameforge.ui.components.ColorMath.formatHex(coral)
+        assertEquals("#E87148", hex)
+        val parsed = com.example.frameforge.ui.components.ColorMath.parseHex(hex)
+        assertNotNull(parsed)
+        assertEquals(coral.toArgb(), parsed!!.toArgb())
+
+        val hsv = com.example.frameforge.ui.components.ColorMath.toHsv(coral)
+        val roundTrip = com.example.frameforge.ui.components.ColorMath.fromHsv(hsv.hue, hsv.saturation, hsv.value)
+        assertEquals(coral.toArgb(), roundTrip.toArgb())
+
+        val triadic = com.example.frameforge.ui.components.ColorMath.computeHarmony(
+            coral,
+            com.example.frameforge.ui.components.ColorMath.HarmonyRule.TRIADIC
+        )
+        assertEquals(3, triadic.size)
+    }
+
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    @Test
+    fun testLayerSandwichCacheBufferModeMaxAndEyedropper() {
+        val lBelow = AnimationLayer(id = "l0", name = "Below", isVisible = true)
+        val lActive = AnimationLayer(id = "l1", name = "Active", isVisible = true)
+        val lAbove = AnimationLayer(id = "l2", name = "Above", isVisible = true)
+
+        val proj = com.example.frameforge.model.AnimationProject(
+            canvasWidth = 100,
+            canvasHeight = 100,
+            backgroundPreset = com.example.frameforge.model.CanvasBackgroundPreset.PURE_WHITE,
+            backgroundColorArgb = 0xFFFFFFFFL,
+            layers = listOf(lBelow, lActive, lAbove),
+            cels = listOf(
+                DrawingCel(
+                    frameIndex = 0,
+                    layerId = "l0",
+                    strokes = listOf(
+                        DrawingStroke(
+                            points = listOf(StrokePoint(0f, 0f)),
+                            colorArgb = android.graphics.Color.BLUE,
+                            toolType = ToolType.FILL,
+                            size = 1f,
+                            fillRects = listOf(com.example.frameforge.model.FillRect(0, 0, 100, 100))
+                        )
+                    )
+                ),
+                DrawingCel(
+                    frameIndex = 0,
+                    layerId = "l1",
+                    strokes = listOf(
+                        DrawingStroke(
+                            points = listOf(StrokePoint(20f, 50f), StrokePoint(80f, 50f)),
+                            colorArgb = android.graphics.Color.RED,
+                            toolType = ToolType.PEN,
+                            size = 24f
+                        )
+                    )
+                )
+            )
+        )
+
+        val cache = com.example.frameforge.painting.LayerSandwichCache(maxCacheLongEdge = 256)
+        try {
+            // Live eraser stroke over active layer must reveal BLUE below, never punch black hole
+            val liveEraser = DrawingStroke(
+                points = listOf(StrokePoint(50f, 40f), StrokePoint(50f, 60f)),
+                colorArgb = android.graphics.Color.TRANSPARENT,
+                toolType = ToolType.ERASER,
+                size = 12f
+            )
+            val out = Bitmap.createBitmap(100, 100, Bitmap.Config.ARGB_8888)
+            val canvas = android.graphics.Canvas(out)
+            cache.drawCompositedLayers(
+                targetCanvas = canvas,
+                project = proj,
+                currentFrame = 0,
+                activeLayerId = "l1",
+                liveStrokes = listOf(liveEraser),
+                backgroundFillArgb = android.graphics.Color.WHITE
+            )
+            assertEquals(android.graphics.Color.BLUE, out.getPixel(50, 50))
+            assertEquals(android.graphics.Color.RED, out.getPixel(30, 50))
+
+            // Eyedropper composite color sampling
+            val sampledRed = cache.sampleCompositeColor(proj, 0, "l1", 30f, 50f, android.graphics.Color.WHITE)
+            assertEquals(android.graphics.Color.RED, sampledRed)
+            out.recycle()
+        } finally {
+            cache.release()
+        }
     }
 }
 

@@ -805,4 +805,148 @@ class Media3ExportDeviceTest {
             wavFile.delete()
         }
     }
+
+    @Test
+    fun verifyUi3PaintingFillAndEraserIsolation1080pExport() = runBlocking {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val cacheExports = File(ctx.cacheDir, "frameforge_exports").apply { mkdirs() }
+        val inputMp4 = File(ctx.cacheDir, "test_1080_blue.mp4")
+        assertTrue("Missing test_1080_blue.mp4 in ${inputMp4.absolutePath}", inputMp4.exists() && inputMp4.length() > 0L)
+
+        // 1. Build a drawing with an ink outline + Close-Gap Scanline Fill + Eraser on Top layer + Alpha-Lock clip
+        val lineLayer = AnimationLayer(id = "l_line", name = "Line Art", isVisible = true)
+        val fillLayer = AnimationLayer(id = "l_fill", name = "Color", isVisible = true, isAlphaLocked = true)
+
+        val refBmp = Bitmap.createBitmap(320, 180, Bitmap.Config.ARGB_8888)
+        refBmp.eraseColor(Color.TRANSPARENT)
+        val refCanvas = Canvas(refBmp)
+        val boxInk = Paint().apply {
+            color = Color.BLACK
+            strokeWidth = 4f
+            style = Paint.Style.STROKE
+            isAntiAlias = false
+        }
+        // Closed square with small 2px gap on right edge
+        refCanvas.drawLine(60f, 30f, 260f, 30f, boxInk)
+        refCanvas.drawLine(60f, 150f, 260f, 150f, boxInk)
+        refCanvas.drawLine(60f, 30f, 60f, 150f, boxInk)
+        refCanvas.drawLine(260f, 30f, 260f, 88f, boxInk)
+        refCanvas.drawLine(260f, 92f, 260f, 150f, boxInk)
+
+        val fillRects = com.example.frameforge.painting.ScanlineFillEngine.computeFillRects(
+            referenceBitmap = refBmp,
+            seedX = 960,
+            seedY = 540,
+            fillColor = Color.RED,
+            tolerance = 24,
+            closeGapPx = 3,
+            docWidth = 1920,
+            docHeight = 1080
+        )
+        refBmp.recycle()
+        assertTrue("Expected ScanlineFillEngine rects for 1080p doc", fillRects.isNotEmpty())
+
+        val fillStroke = DrawingStroke(
+            points = listOf(StrokePoint(960f, 540f)),
+            colorArgb = Color.RED,
+            toolType = ToolType.FILL,
+            size = 1f,
+            fillRects = fillRects
+        )
+        val alphaClipGreen = DrawingStroke(
+            points = listOf(StrokePoint(100f, 540f), StrokePoint(1800f, 540f)),
+            colorArgb = Color.GREEN,
+            toolType = ToolType.PEN,
+            size = 40f,
+            isAlphaClipped = true
+        )
+        val topOutline = DrawingStroke(
+            points = listOf(StrokePoint(360f, 180f), StrokePoint(1560f, 180f)),
+            colorArgb = Color.BLUE,
+            toolType = ToolType.PEN,
+            size = 18f
+        )
+        val topEraseCenter = DrawingStroke(
+            points = listOf(StrokePoint(960f, 120f), StrokePoint(960f, 240f)),
+            colorArgb = Color.TRANSPARENT,
+            toolType = ToolType.ERASER,
+            size = 60f
+        )
+
+        val cels = (0 until 12).map { f ->
+            listOf(
+                DrawingCel(frameIndex = f, layerId = "l_fill", strokes = listOf(fillStroke, alphaClipGreen)),
+                DrawingCel(frameIndex = f, layerId = "l_line", strokes = listOf(topOutline, topEraseCenter))
+            )
+        }.flatten()
+
+        val proj = AnimationProject(
+            id = "ui3-device-draw-export",
+            schemaVersion = 3,
+            projectType = ProjectType.DRAW,
+            canvasWidth = 1920,
+            canvasHeight = 1080,
+            fps = 24,
+            totalFrames = 12,
+            backgroundPreset = CanvasBackgroundPreset.PURE_WHITE,
+            backgroundColorArgb = 0xFFFFFFFFL,
+            layers = listOf(fillLayer, lineLayer),
+            cels = cels,
+            videoTrack = VideoRotoscopingTrack(
+                isEnabled = true,
+                isUnderlay = true,
+                clips = listOf(
+                    A2VideoClip(
+                        id = "u3_underlay",
+                        title = "test_1080_blue.mp4",
+                        startPct = 0f,
+                        endPct = 100f,
+                        sourceStartMs = 0L,
+                        sourceDurationMs = 1000L,
+                        isCustomVideo = true,
+                        videoUri = inputMp4.absolutePath
+                    )
+                )
+            )
+        )
+
+        // Verify composited frame honors Alpha Lock + Eraser isolation
+        val checkBmp = DrawingEngine.compositeFrame(
+            width = 1920,
+            height = 1080,
+            frameIndex = 0,
+            layers = proj.layers,
+            cels = proj.cels,
+            backgroundColor = Color.WHITE
+        )
+        assertTrue("Alpha-clipped Green stroke must land inside RED fill at (960,540)", checkBmp.getPixel(960, 540) == Color.GREEN)
+        assertTrue("Alpha-clipped Green stroke must NOT spill outside fill at (120,540)", checkBmp.getPixel(120, 540) == Color.WHITE)
+        assertTrue("Erased spot on top line layer must reveal RED fill underneath (not black hole)", checkBmp.getPixel(960, 195) == Color.RED)
+        checkBmp.recycle()
+
+        val outFile = File(cacheExports, "devtest_ui3_1080p_fill_isolated.mp4")
+        val stats = Media3ExportEngine.exportDrawProjectWithUnderlay(
+            context = ctx,
+            project = proj,
+            outputFile = outFile,
+            hardwareProfile = testHardwareProfile(),
+            colorGradingState = ColorGradingState(),
+            includeUnderlayAudio = false
+        )
+        assertTrue("UI-3 DRAW+Fill+Underlay export failed: $stats", stats.success)
+        assertTrue("Exported MP4 too small", outFile.length() > 10_000L)
+
+        val mmr = MediaMetadataRetriever()
+        try {
+            mmr.setDataSource(outFile.absolutePath)
+            assertTrue("Expected HAS_VIDEO=yes", mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO) == "yes")
+            val frame = mmr.getFrameAtTime(200_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+            assertNotNull("Expected decoded exported frame", frame)
+            // Inside fill area around (960, 540), Green should dominate over R/B
+            val p = frame!!.getPixel(960, 540)
+            assertTrue("Expected green alpha-locked fill pixel in exported MP4, got #${Integer.toHexString(p)}", Color.green(p) > Color.red(p) + 40)
+        } finally {
+            mmr.release()
+        }
+    }
 }

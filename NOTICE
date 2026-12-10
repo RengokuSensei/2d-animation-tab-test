@@ -28,3 +28,48 @@ Section 13 with this AGPL-3.0 application.
 Videomator
 https://git.naxod.com/luca/videomator
 Licensed under AGPL-3.0-only.
+
+4. ImageToolbox (Apache License 2.0)
+--------------------------------------------------------------------------------
+ImageToolbox
+Copyright (c) 2026 T8RIN (Malik Mukhametzyanov)
+https://github.com/T8Rin/ImageToolbox
+Licensed under the Apache License, Version 2.0.
+Adapted scanline flood-fill run-coalescing concepts (FloodFill.kt) into
+ScanlineFillEngine.kt and HSV color harmony concepts into StudioColorDisc.kt.
+
+5. SimurghPhotoEditor (MIT License)
+--------------------------------------------------------------------------------
+Simurgh Photo Editing Library
+Copyright (c) 2025 Mohammad Hossein Naderi
+https://github.com/Mohammad3125/SimurghPhotoEditor
+Licensed under the MIT License.
+Adapted horizontal scanline flood-fill expansion (FloodFillScanline.kt) into
+ScanlineFillEngine.kt.
+
+6. ToonCraft (MIT License OR Apache License 2.0)
+--------------------------------------------------------------------------------
+ToonCraft
+Copyright (c) 2026 ArtCraft Team and the ToonCraft contributors
+https://github.com/bearcraft-studios/tooncraft
+Dual-licensed under MIT OR Apache-2.0 (used under Apache-2.0 / MIT).
+Adapted PipetteLoupeOverlay split-ring loupe design (CanvasGestures.kt) and
+digest-cached layer/cel thumbnail pattern (LayersPanel.kt).
+
+7. Compose-Drawing-App (MIT License)
+--------------------------------------------------------------------------------
+Compose-Drawing-App
+Copyright (c) 2023 Smart Tool Factory
+https://github.com/SmartToolFactory/Compose-Drawing-App
+Licensed under the MIT License.
+Studied and adapted immutable Compose Canvas stroke path & undo/redo state
+restoration patterns.
+
+8. BangniDraw (The Unlicense)
+--------------------------------------------------------------------------------
+BangniDraw
+https://github.com/L-K-M/BangniDraw
+Released into the public domain under The Unlicense.
+Adapted SandwichPolicy / LayerSandwichCache (Below -> Active + Stroke -> Above),
+BufferMode.Max stroke buffer isolation, StylusToolPolicy, and RotationSnap
+hysteresis algorithms for Android Canvas.

@@ -27,6 +27,7 @@ import com.example.frameforge.model.StrokePoint
 import com.example.frameforge.model.ToolType
 import com.example.frameforge.model.TransformState
 import com.example.frameforge.model.VideoRotoscopingTrack
+import com.example.frameforge.painting.ScanlineFillEngine
 import com.example.frameforge.ui.a2.CanvasPaperPreset
 import com.example.frameforge.ui.a2.GridType
 import com.example.frameforge.ui.a2.GuideType
@@ -62,9 +63,47 @@ object DrawingEngine {
     }
 
     /**
-     * Renders a single stroke onto a Canvas
+     * Renders a single stroke onto a Canvas, honoring alpha-clipping (`SRC_ATOP`) and vector FillRects.
      */
     fun renderStroke(canvas: Canvas, stroke: DrawingStroke) {
+        val isFill = stroke.toolType == ToolType.FILL && stroke.fillRects.isNotEmpty()
+        if (!isFill && stroke.points.isEmpty()) return
+
+        val shouldAlphaClip = stroke.isAlphaClipped &&
+            stroke.toolType != ToolType.ERASER &&
+            stroke.toolType != ToolType.SOFT_ERASER
+
+        val saveId = if (shouldAlphaClip) {
+            val clipPaint = Paint().apply {
+                xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_ATOP)
+            }
+            canvas.saveLayer(null, clipPaint)
+        } else {
+            -1
+        }
+        try {
+            renderStrokeUnclipped(canvas, stroke)
+        } finally {
+            if (saveId >= 0) {
+                canvas.restoreToCount(saveId)
+            }
+        }
+    }
+
+    private fun renderStrokeUnclipped(canvas: Canvas, stroke: DrawingStroke) {
+        if (stroke.toolType == ToolType.FILL && stroke.fillRects.isNotEmpty()) {
+            val fillPaint = Paint().apply {
+                isAntiAlias = false
+                style = Paint.Style.FILL
+                color = stroke.colorArgb
+                alpha = (Color.alpha(stroke.colorArgb) * stroke.opacity).toInt().coerceIn(0, 255)
+            }
+            for (r in stroke.fillRects) {
+                canvas.drawRect(r.left.toFloat(), r.top.toFloat(), r.right.toFloat(), r.bottom.toFloat(), fillPaint)
+            }
+            return
+        }
+
         val points = stroke.points
         if (points.isEmpty()) return
 
@@ -342,6 +381,85 @@ object DrawingEngine {
         }
     }
 
+    fun resolvePorterDuffMode(blendMode: com.example.frameforge.model.BlendModeType): PorterDuff.Mode? {
+        return when (blendMode) {
+            com.example.frameforge.model.BlendModeType.MULTIPLY -> PorterDuff.Mode.MULTIPLY
+            com.example.frameforge.model.BlendModeType.SCREEN -> PorterDuff.Mode.SCREEN
+            com.example.frameforge.model.BlendModeType.ADD -> PorterDuff.Mode.ADD
+            com.example.frameforge.model.BlendModeType.DARKEN -> PorterDuff.Mode.DARKEN
+            com.example.frameforge.model.BlendModeType.LIGHTEN -> PorterDuff.Mode.LIGHTEN
+            com.example.frameforge.model.BlendModeType.OVERLAY -> PorterDuff.Mode.OVERLAY
+            else -> null
+        }
+    }
+
+    /**
+     * Renders a single [AnimationLayer] & [DrawingCel] safely isolated via [Canvas.saveLayer]
+     * whenever opacity, blend mode, alpha-lock, or eraser strokes are present so `CLEAR` never
+     * punches holes into lower layers, paper, or video underlays.
+     */
+    fun renderIsolatedLayer(
+        canvas: Canvas,
+        width: Int,
+        height: Int,
+        layer: AnimationLayer,
+        cel: DrawingCel,
+        frameIndex: Int,
+        objectTracks: List<ObjectTransformTrack>? = null
+    ) {
+        val track = objectTracks?.find { it.objectId == layer.id }
+        val kf = track?.keyframes?.find { it.frameIndex == frameIndex }
+        val tx = (kf?.translationX ?: 0f) + layer.offsetX
+        val ty = (kf?.translationY ?: 0f) + layer.offsetY
+        val rot = kf?.rotationDeg ?: 0f
+        val sx = (kf?.scaleX ?: 1f) * layer.scale
+        val sy = (kf?.scaleY ?: 1f) * layer.scale
+        val hasTransform = (tx != 0f || ty != 0f || rot != 0f || sx != 1f || sy != 1f)
+
+        if (hasTransform) {
+            canvas.save()
+            canvas.translate(tx, ty)
+            if (rot != 0f) {
+                canvas.rotate(rot, width / 2f, height / 2f)
+            }
+            if (sx != 1f || sy != 1f) {
+                canvas.scale(sx, sy, width / 2f, height / 2f)
+            }
+        }
+
+        val mode = resolvePorterDuffMode(layer.blendMode)
+        val hasEraserOrClip = cel.strokes.any {
+            it.toolType == ToolType.ERASER || it.toolType == ToolType.SOFT_ERASER || it.isAlphaClipped
+        }
+        val needsIsolation = layer.opacity < 0.999f || mode != null || layer.isAlphaLocked || hasEraserOrClip
+
+        val layerSaveId = if (needsIsolation) {
+            val layerPaint = Paint().apply {
+                alpha = (layer.opacity * 255).toInt().coerceIn(0, 255)
+                isAntiAlias = true
+                if (mode != null) {
+                    xfermode = PorterDuffXfermode(mode)
+                }
+            }
+            canvas.saveLayer(0f, 0f, width.toFloat(), height.toFloat(), layerPaint)
+        } else {
+            -1
+        }
+
+        try {
+            for (s in cel.strokes) {
+                renderStroke(canvas, s)
+            }
+        } finally {
+            if (layerSaveId >= 0) {
+                canvas.restoreToCount(layerSaveId)
+            }
+            if (hasTransform) {
+                canvas.restore()
+            }
+        }
+    }
+
     /**
      * Composites all active layers for a given frame index into a target Bitmap,
      * including video rotoscoping tracks and hardware color grading filters.
@@ -400,68 +518,21 @@ object DrawingEngine {
             renderPdfTrackFrame(canvas, width, height, frameIndex, totalFrames, pdfTrack)
         }
 
-        // 3. Draw Drawing Cels by layer
+        // 3. Draw Drawing Cels by layer (isolated per layer via saveLayer)
         val celsByLayer = cels.filter { it.frameIndex == frameIndex }.associateBy { it.layerId }
 
         for (layer in layers) {
             if (!layer.isVisible) continue
             val cel = celsByLayer[layer.id] ?: continue
-
-            val track = objectTracks?.find { it.objectId == layer.id }
-            val kf = track?.keyframes?.find { it.frameIndex == frameIndex }
-            val tx = (kf?.translationX ?: 0f) + layer.offsetX
-            val ty = (kf?.translationY ?: 0f) + layer.offsetY
-            val rot = kf?.rotationDeg ?: 0f
-            val sx = (kf?.scaleX ?: 1f) * layer.scale
-            val sy = (kf?.scaleY ?: 1f) * layer.scale
-            val hasTransform = (tx != 0f || ty != 0f || rot != 0f || sx != 1f || sy != 1f)
-
-            if (hasTransform) {
-                canvas.save()
-                canvas.translate(tx, ty)
-                if (rot != 0f) {
-                    canvas.rotate(rot, width / 2f, height / 2f)
-                }
-                if (sx != 1f || sy != 1f) {
-                    canvas.scale(sx, sy, width / 2f, height / 2f)
-                }
-            }
-
-            val mode = when (layer.blendMode) {
-                com.example.frameforge.model.BlendModeType.MULTIPLY -> PorterDuff.Mode.MULTIPLY
-                com.example.frameforge.model.BlendModeType.SCREEN -> PorterDuff.Mode.SCREEN
-                com.example.frameforge.model.BlendModeType.ADD -> PorterDuff.Mode.ADD
-                com.example.frameforge.model.BlendModeType.DARKEN -> PorterDuff.Mode.DARKEN
-                com.example.frameforge.model.BlendModeType.LIGHTEN -> PorterDuff.Mode.LIGHTEN
-                com.example.frameforge.model.BlendModeType.OVERLAY -> PorterDuff.Mode.OVERLAY
-                else -> null
-            }
-
-            val layerPaint = Paint().apply {
-                alpha = (layer.opacity * 255).toInt().coerceIn(0, 255)
-                isAntiAlias = true
-                if (mode != null) {
-                    xfermode = PorterDuffXfermode(mode)
-                }
-            }
-
-            if (layer.opacity < 0.999f || mode != null) {
-                val tempBmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-                val tempCanvas = Canvas(tempBmp)
-                for (s in cel.strokes) {
-                    renderStroke(tempCanvas, s)
-                }
-                canvas.drawBitmap(tempBmp, 0f, 0f, layerPaint)
-                tempBmp.recycle()
-            } else {
-                for (s in cel.strokes) {
-                    renderStroke(canvas, s)
-                }
-            }
-
-            if (hasTransform) {
-                canvas.restore()
-            }
+            renderIsolatedLayer(
+                canvas = canvas,
+                width = width,
+                height = height,
+                layer = layer,
+                cel = cel,
+                frameIndex = frameIndex,
+                objectTracks = objectTracks
+            )
         }
 
         // 4. Draw PDF Track Overlay if enabled
@@ -638,6 +709,14 @@ object DrawingEngine {
             }
 
             for (stroke in cel.strokes) {
+                if (stroke.toolType == ToolType.ERASER || stroke.toolType == ToolType.SOFT_ERASER) continue
+                if (stroke.toolType == ToolType.FILL && stroke.fillRects.isNotEmpty()) {
+                    val fillGhost = Paint(ghostPaint).apply { style = Paint.Style.FILL }
+                    for (r in stroke.fillRects) {
+                        canvas.drawRect(r.left.toFloat(), r.top.toFloat(), r.right.toFloat(), r.bottom.toFloat(), fillGhost)
+                    }
+                    continue
+                }
                 if (stroke.points.isEmpty()) continue
                 ghostPaint.strokeWidth = stroke.size
                 val path = buildSmoothPath(stroke.points)
@@ -655,68 +734,24 @@ object DrawingEngine {
     }
 
     /**
-     * Scanline flood fill algorithm
+     * Scanline flood fill algorithm (delegates to fast ScanlineFillEngine).
      */
     fun floodFill(
         bitmap: Bitmap,
         startX: Int,
         startY: Int,
         fillColor: Int,
-        tolerance: Int = 32
+        tolerance: Int = 32,
+        closeGapPx: Int = 0
     ) {
-        val w = bitmap.width
-        val h = bitmap.height
-        if (startX !in 0 until w || startY !in 0 until h) return
-
-        val targetColor = bitmap.getPixel(startX, startY)
-        if (colorMatch(targetColor, fillColor, 5)) return
-
-        val pixels = IntArray(w * h)
-        bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
-
-        val queue = IntArray(w * h)
-        var head = 0
-        var tail = 0
-        queue[tail++] = startX or (startY shl 16)
-
-        val visited = BooleanArray(w * h)
-        visited[startY * w + startX] = true
-
-        while (head < tail) {
-            val p = queue[head++]
-            val x = p and 0xFFFF
-            val y = p ushr 16
-
-            pixels[y * w + x] = fillColor
-
-            if (x > 0 && !visited[y * w + (x - 1)] && colorMatch(pixels[y * w + (x - 1)], targetColor, tolerance)) {
-                visited[y * w + (x - 1)] = true
-                queue[tail++] = (x - 1) or (y shl 16)
-            }
-            if (x < w - 1 && !visited[y * w + (x + 1)] && colorMatch(pixels[y * w + (x + 1)], targetColor, tolerance)) {
-                visited[y * w + (x + 1)] = true
-                queue[tail++] = (x + 1) or (y shl 16)
-            }
-            if (y > 0 && !visited[(y - 1) * w + x] && colorMatch(pixels[(y - 1) * w + x], targetColor, tolerance)) {
-                visited[(y - 1) * w + x] = true
-                queue[tail++] = x or ((y - 1) shl 16)
-            }
-            if (y < h - 1 && !visited[(y + 1) * w + x] && colorMatch(pixels[(y + 1) * w + x], targetColor, tolerance)) {
-                visited[(y + 1) * w + x] = true
-                queue[tail++] = x or ((y + 1) shl 16)
-            }
-        }
-
-        bitmap.setPixels(pixels, 0, w, 0, 0, w, h)
-    }
-
-    private fun colorMatch(c1: Int, c2: Int, tolerance: Int): Boolean {
-        if (c1 == c2) return true
-        val rDiff = Math.abs(Color.red(c1) - Color.red(c2))
-        val gDiff = Math.abs(Color.green(c1) - Color.green(c2))
-        val bDiff = Math.abs(Color.blue(c1) - Color.blue(c2))
-        val aDiff = Math.abs(Color.alpha(c1) - Color.alpha(c2))
-        return (rDiff + gDiff + bDiff + aDiff) / 4 <= tolerance
+        ScanlineFillEngine.fillBitmap(
+            bitmap = bitmap,
+            startX = startX,
+            startY = startY,
+            fillColor = fillColor,
+            tolerance = tolerance,
+            closeGapPx = closeGapPx
+        )
     }
 
     // --- PROCREATE ADJUSTMENTS ENGINE ---

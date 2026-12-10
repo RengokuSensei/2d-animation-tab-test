@@ -44,6 +44,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -106,6 +107,7 @@ fun NewProjectWizardDialog(
         )
     }
     var customBgArgb by remember { mutableLongStateOf(0xFF1E293BL) }
+    var isCustomColorDiscOpen by remember { mutableStateOf(false) }
 
     val customSwatches = listOf(0xFF1E293BL, 0xFF064E3BL, 0xFF311042L, 0xFF451A03L, 0xFFFDF6E3L)
 
@@ -460,6 +462,28 @@ fun NewProjectWizardDialog(
                                     .clickable { customBgArgb = swatchArgb }
                             )
                         }
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(StudioTheme.PanelElevated)
+                                .border(1.dp, activeAccent.copy(alpha = 0.7f), RoundedCornerShape(8.dp))
+                                .clickable { isCustomColorDiscOpen = !isCustomColorDiscOpen }
+                                .padding(horizontal = 8.dp, vertical = 5.dp)
+                        ) {
+                            Text(
+                                text = if (isCustomColorDiscOpen) "Hide Disc" else "Color Disc",
+                                color = StudioTheme.TextPrimary,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                    if (isCustomColorDiscOpen) {
+                        com.example.frameforge.ui.components.StudioColorDiscPanel(
+                            selectedColor = Color(customBgArgb.toInt()),
+                            onColorSelected = { customBgArgb = it.toArgb().toLong() and 0xFFFFFFFFL },
+                            onClose = { isCustomColorDiscOpen = false }
+                        )
                     }
                 }
 

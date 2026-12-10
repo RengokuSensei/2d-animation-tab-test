@@ -40,6 +40,21 @@ enum class PressureCurve(val label: String) {
     EXPONENTIAL("S-Curve (High dynamic contrast)")
 }
 
+data class FillRect(
+    val left: Int,
+    val top: Int,
+    val right: Int,
+    val bottom: Int
+)
+
+enum class SymmetryMode(val label: String) {
+    NONE("Off"),
+    VERTICAL("Mirror V"),
+    HORIZONTAL("Mirror H"),
+    QUADRANT("Quad"),
+    RADIAL_6("Radial 6")
+}
+
 data class StrokePoint(
     val x: Float,
     val y: Float,
@@ -56,7 +71,9 @@ data class DrawingStroke(
     val size: Float,
     val opacity: Float = 1.0f,
     val smoothing: Float = 0.5f,
-    val isSmudge: Boolean = false
+    val isSmudge: Boolean = false,
+    val isAlphaClipped: Boolean = false,
+    val fillRects: List<FillRect> = emptyList()
 ) {
     val color: Color get() = Color(colorArgb)
 }

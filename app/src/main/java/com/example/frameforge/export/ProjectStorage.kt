@@ -14,6 +14,7 @@ import com.example.frameforge.model.CanvasBackgroundPreset
 import com.example.frameforge.model.DrawingCel
 import com.example.frameforge.model.DrawingStroke
 import com.example.frameforge.model.EasingCurve
+import com.example.frameforge.model.FillRect
 import com.example.frameforge.model.NleAudioClip
 import com.example.frameforge.model.NleAudioTrack
 import com.example.frameforge.model.NleSchemaMigration
@@ -217,18 +218,28 @@ class ProjectStorage(private val context: Context) {
             val svg = buildString {
                 appendLine("""<?xml version="1.0" encoding="UTF-8"?>""")
                 appendLine("""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 $w $h" width="$w" height="$h">""")
-                if (includeBg) {
-                    appendLine("""  <rect x="0" y="0" width="$w" height="$h" fill="#FFFFFF" />""")
+                if (includeBg && !project.backgroundPreset.isTransparent) {
+                    val bgHex = String.format("#%06X", project.resolvedBackgroundColorInt() and 0xFFFFFF)
+                    appendLine("""  <rect x="0" y="0" width="$w" height="$h" fill="$bgHex" />""")
                 }
                 project.layers.filter { it.isVisible }.forEach { layer ->
                     val cel = celsByLayer[layer.id] ?: return@forEach
                     appendLine("""  <g id="${layer.id}" opacity="${layer.opacity}">""")
                     cel.strokes.forEach { stroke ->
-                        if (stroke.points.isEmpty() ||
-                            stroke.toolType == ToolType.ERASER ||
-                            stroke.toolType == ToolType.SOFT_ERASER
-                        ) return@forEach
+                        if (stroke.toolType == ToolType.ERASER || stroke.toolType == ToolType.SOFT_ERASER) return@forEach
                         val hex = String.format("#%06X", stroke.colorArgb and 0xFFFFFF)
+                        if (stroke.toolType == ToolType.FILL && stroke.fillRects.isNotEmpty()) {
+                            val d = stroke.fillRects.joinToString(" ") { r ->
+                                val rw = (r.right - r.left).coerceAtLeast(1)
+                                val rh = (r.bottom - r.top).coerceAtLeast(1)
+                                "M${r.left} ${r.top}h${rw}v${rh}h-${rw}Z"
+                            }
+                            appendLine(
+                                """    <path d="$d" fill="$hex" fill-opacity="${stroke.opacity}" stroke="none" />"""
+                            )
+                            return@forEach
+                        }
+                        if (stroke.points.isEmpty()) return@forEach
                         val d = stroke.points.mapIndexed { idx, pt ->
                             val cmd = if (idx == 0) "M" else "L"
                             "$cmd${"%.2f".format(pt.x)} ${"%.2f".format(pt.y)}"
@@ -464,6 +475,19 @@ class ProjectStorage(private val context: Context) {
                 sObj.put("opacity", stroke.opacity.toDouble())
                 sObj.put("smoothing", stroke.smoothing.toDouble())
                 sObj.put("isSmudge", stroke.isSmudge)
+                if (stroke.isAlphaClipped) {
+                    sObj.put("alphaClipped", true)
+                }
+                if (stroke.fillRects.isNotEmpty()) {
+                    val fArr = JSONArray()
+                    stroke.fillRects.forEach { fr ->
+                        fArr.put(fr.left)
+                        fArr.put(fr.top)
+                        fArr.put(fr.right)
+                        fArr.put(fr.bottom)
+                    }
+                    sObj.put("fillRects", fArr)
+                }
 
                 val ptsArr = JSONArray()
                 stroke.points.forEach { pt ->
@@ -769,6 +793,22 @@ class ProjectStorage(private val context: Context) {
                                 )
                             }
                         }
+                        val fillRects = mutableListOf<FillRect>()
+                        val fArr = s.optJSONArray("fillRects")
+                        if (fArr != null) {
+                            var idx = 0
+                            while (idx + 3 < fArr.length()) {
+                                fillRects.add(
+                                    FillRect(
+                                        left = fArr.getInt(idx),
+                                        top = fArr.getInt(idx + 1),
+                                        right = fArr.getInt(idx + 2),
+                                        bottom = fArr.getInt(idx + 3)
+                                    )
+                                )
+                                idx += 4
+                            }
+                        }
                         strokes.add(
                             DrawingStroke(
                                 id = s.optString("id", java.util.UUID.randomUUID().toString()),
@@ -778,7 +818,9 @@ class ProjectStorage(private val context: Context) {
                                 size = s.getDouble("size").toFloat(),
                                 opacity = s.optDouble("opacity", 1.0).toFloat(),
                                 smoothing = s.optDouble("smoothing", 0.5).toFloat(),
-                                isSmudge = s.optBoolean("isSmudge", false)
+                                isSmudge = s.optBoolean("isSmudge", false),
+                                isAlphaClipped = s.optBoolean("alphaClipped", false),
+                                fillRects = fillRects
                             )
                         )
                     }
