@@ -1393,5 +1393,279 @@ class FrameForgeUnitTest {
         assertEquals(padA, padB)
         assertEquals(padA.hashCode(), padB.hashCode())
     }
+
+    @Test
+    fun testSchemaV3MigrationAndMultiTrackRoundTrip() {
+        val ctx = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val storage = com.example.frameforge.export.ProjectStorage(ctx)
+
+        // 1. Legacy v2 JSON (without videoTracks) migrates videoTrack clips into V1 automatically
+        val legacyV2Json = org.json.JSONObject().apply {
+            put("schemaVersion", 2)
+            put("projectType", com.example.frameforge.model.ProjectType.VIDEO.name)
+            put("id", "legacy-v2-video")
+            put("name", "Legacy Cut")
+            put("width", 1920)
+            put("height", 1080)
+            put("fps", 24)
+            put("totalFrames", 48)
+            put("videoTrack", org.json.JSONObject().apply {
+                put("isEnabled", true)
+                put("opacity", 0.9)
+                put("clips", org.json.JSONArray().apply {
+                    put(org.json.JSONObject().apply {
+                        put("id", "c1")
+                        put("title", "clip_a.mp4")
+                        put("startPct", 0.0)
+                        put("endPct", 50.0)
+                        put("sourceStartMs", 500L)
+                        put("sourceDurationMs", 4_000L)
+                        put("speed", 1.5)
+                        put("isCustomVideo", true)
+                        put("videoUri", "/data/user/0/com.rengoku.frameforge/files/frameforge_media/a.mp4")
+                    })
+                })
+            })
+        }
+        val migrated = storage.deserializeProject(legacyV2Json)
+        assertEquals(2, migrated.schemaVersion)
+        assertEquals(1, migrated.videoTracks.size)
+        val v1 = migrated.videoTracks.first()
+        assertEquals("V1", v1.name)
+        assertEquals(1, v1.clips.size)
+        assertEquals(0L, v1.clips.first().timelineStartMs)
+        assertEquals(1_000L, v1.clips.first().durationMs)
+        assertEquals(500L, v1.clips.first().sourceStartMs)
+        assertEquals(1.5f, v1.clips.first().speed, 0.01f)
+
+        // 2. Schema v3 multi-track + persisted transformed Drawing Sticker round-trip
+        var proj = com.example.frameforge.model.NleTimelineEngine.addVideoTrack(migrated)
+        assertEquals(3, proj.schemaVersion)
+        assertEquals(2, proj.videoTracks.size)
+        val v2Id = proj.videoTracks[1].id
+
+        val bmp = Bitmap.createBitmap(160, 90, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(android.graphics.Color.CYAN)
+        }
+        val persistedSticker = com.example.frameforge.export.ProjectMediaStore.persistStickerBitmap(
+            context = ctx,
+            projectId = proj.id,
+            stickerId = "st1",
+            bitmap = bmp
+        )
+        assertNotNull("Sticker PNG must persist under filesDir/frameforge_media", persistedSticker)
+        assertTrue(com.example.frameforge.export.ProjectMediaStore.isPersistentMediaPath(ctx, persistedSticker!!.absolutePath))
+
+        val stickerClip = com.example.frameforge.model.NleVisualClip(
+            id = "st1",
+            kind = com.example.frameforge.model.VisualClipKind.DRAWING_STICKER,
+            title = "Hero Sticker",
+            timelineStartMs = 400L,
+            durationMs = 1_200L,
+            sourceUri = persistedSticker.absolutePath,
+            sourceProjectId = "draw_src_1",
+            transform = com.example.frameforge.model.NleTransform(
+                xPct = 0.72f,
+                yPct = 0.31f,
+                scaleX = 0.55f,
+                scaleY = 0.55f,
+                rotationDeg = 22.5f,
+                opacity = 0.82f,
+                flipH = true,
+                flipV = false
+            )
+        )
+        proj = com.example.frameforge.model.NleTimelineEngine.appendClip(proj, v2Id, stickerClip)
+        val roundTripped = storage.deserializeProject(storage.serializeProject(proj))
+        assertEquals(3, roundTripped.schemaVersion)
+        assertEquals(2, roundTripped.videoTracks.size)
+        val restoredSticker = roundTripped.videoTracks[1].clips.first()
+        assertEquals(com.example.frameforge.model.VisualClipKind.DRAWING_STICKER, restoredSticker.kind)
+        assertEquals("draw_src_1", restoredSticker.sourceProjectId)
+        assertEquals(0.72f, restoredSticker.transform.xPct, 0.001f)
+        assertEquals(22.5f, restoredSticker.transform.rotationDeg, 0.01f)
+        assertEquals(0.82f, restoredSticker.transform.opacity, 0.01f)
+        assertTrue(restoredSticker.transform.flipH)
+        assertFalse(restoredSticker.transform.flipV)
+
+        // Cleanup on deleteProject
+        assertTrue(storage.saveProject(roundTripped))
+        assertTrue(storage.deleteProject(roundTripped.id))
+        assertFalse(persistedSticker.exists())
+    }
+
+    @Test
+    fun testNleTimelineEngineSplitTrimMagneticSnapAndSpeed() {
+        var proj = com.example.frameforge.model.AnimationProject(
+            projectType = com.example.frameforge.model.ProjectType.VIDEO,
+            fps = 24,
+            totalFrames = 96
+        )
+        proj = com.example.frameforge.model.NleTimelineEngine.ensureBaseTrack(proj)
+        val v1Id = proj.videoTracks.first().id
+
+        proj = com.example.frameforge.model.NleTimelineEngine.appendClip(
+            proj,
+            v1Id,
+            com.example.frameforge.model.NleVisualClip(
+                id = "clip1",
+                kind = com.example.frameforge.model.VisualClipKind.VIDEO,
+                title = "shot1.mp4",
+                timelineStartMs = 0L,
+                durationMs = 4_000L,
+                sourceStartMs = 0L,
+                sourceDurationMs = 6_000L,
+                speed = 1.0f,
+                sourceUri = "/tmp/shot1.mp4"
+            )
+        )
+        val (splitProj, secondId) = com.example.frameforge.model.NleTimelineEngine.splitClipAt(proj, "clip1", 1_500L)
+        assertNotNull(secondId)
+        val v1Clips = splitProj.videoTracks.first().clips
+        assertEquals(2, v1Clips.size)
+        assertEquals(1_500L, v1Clips[0].durationMs)
+        assertEquals(1_500L, v1Clips[1].timelineStartMs)
+        assertEquals(1_500L, v1Clips[1].sourceStartMs)
+        assertEquals(2_500L, v1Clips[1].durationMs)
+
+        // Magnetic snap near playhead (2050ms -> snaps cleanly to 2000ms playhead)
+        proj = com.example.frameforge.model.NleTimelineEngine.addVideoTrack(splitProj)
+        val v2Id = proj.videoTracks[1].id
+        proj = com.example.frameforge.model.NleTimelineEngine.appendClip(
+            proj,
+            v2Id,
+            com.example.frameforge.model.NleVisualClip(
+                id = "st_snap",
+                kind = com.example.frameforge.model.VisualClipKind.DRAWING_STICKER,
+                title = "Sticker",
+                timelineStartMs = 500L,
+                durationMs = 1_000L
+            )
+        )
+        val (movedProj, guideMs) = com.example.frameforge.model.NleTimelineEngine.moveClip(
+            project = proj,
+            clipId = "st_snap",
+            targetTrackId = v2Id,
+            requestedStartMs = 2_080L,
+            magneticSnap = true,
+            playheadMs = 2_000L,
+            snapThresholdMs = 150L
+        )
+        assertEquals(2_000L, guideMs)
+        assertEquals(2_000L, movedProj.videoTracks[1].clips.first().timelineStartMs)
+
+        // Trim In + Speed 2.0x
+        val trimmed = com.example.frameforge.model.NleTimelineEngine.trimClipIn(movedProj, "clip1", 400L)
+        val clip1Trimmed = trimmed.videoTracks[0].clips.first { it.id == "clip1" }
+        assertEquals(400L, clip1Trimmed.timelineStartMs)
+        assertEquals(400L, clip1Trimmed.sourceStartMs)
+        assertEquals(1_100L, clip1Trimmed.durationMs)
+
+        val sped = com.example.frameforge.model.NleTimelineEngine.setClipSpeed(trimmed, "clip1", 2.0f)
+        val clip1Sped = sped.videoTracks[0].clips.first { it.id == "clip1" }
+        assertEquals(2.0f, clip1Sped.speed, 0.01f)
+        assertEquals(550L, clip1Sped.durationMs)
+    }
+
+    @Test
+    fun testTransformedStickerParityMathAndTimedOverlayWindow() {
+        val sticker = Bitmap.createBitmap(200, 100, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(android.graphics.Color.TRANSPARENT)
+            val c = android.graphics.Canvas(this)
+            val p = android.graphics.Paint().apply { color = android.graphics.Color.RED }
+            c.drawRect(0f, 0f, 100f, 100f, p) // Left half RED, right half TRANSPARENT
+        }
+        val transform = com.example.frameforge.model.NleTransform(
+            xPct = 0.75f,
+            yPct = 0.25f,
+            scaleX = 0.5f,
+            scaleY = 0.5f,
+            rotationDeg = 0f,
+            opacity = 0.8f,
+            flipH = true,
+            flipV = false
+        )
+        val bounds = com.example.frameforge.media.Media3ExportEngine.computeTransformedStickerBounds(
+            stickerWidth = 200,
+            stickerHeight = 100,
+            outWidth = 1920,
+            outHeight = 1080,
+            transform = transform
+        )
+        assertEquals(1920f * 0.75f, bounds.centerX(), 1.5f)
+        assertEquals(1080f * 0.25f, bounds.centerY(), 1.5f)
+        assertEquals(1920f * 0.5f, bounds.width(), 2.0f)
+
+        val rendered = com.example.frameforge.media.Media3ExportEngine.prepareTransformedStickerOverlayBitmap(
+            sticker = sticker,
+            outWidth = 640,
+            outHeight = 360,
+            transform = transform
+        )
+        assertEquals(640, rendered.width)
+        assertEquals(360, rendered.height)
+
+        // Verify exact Matrix mapping (flipH maps left-half source pixel (25, 50) to right of center cx=480)
+        val matrix = com.example.frameforge.media.Media3ExportEngine.computeStickerTransformMatrix(
+            stickerWidth = 200,
+            stickerHeight = 100,
+            outWidth = 640,
+            outHeight = 360,
+            transform = transform
+        )
+        val pts = floatArrayOf(25f, 50f, 175f, 50f)
+        matrix.mapPoints(pts)
+        assertTrue("Expected flipH to map left source (25,50) right of cx=480, got ${pts[0]}", pts[0] > 480f)
+        assertTrue("Expected flipH to map right source (175,50) left of cx=480, got ${pts[2]}", pts[2] < 480f)
+        assertEquals(90f, pts[1], 0.5f)
+
+        val timedOverlay = com.example.frameforge.media.TimedStickerBitmapOverlay(
+            overlayBitmap = rendered,
+            startUs = 1_000_000L,
+            endUs = 2_500_000L
+        )
+        assertEquals(0f, timedOverlay.getOverlaySettings(500_000L).alphaScale, 0.001f)
+        assertEquals(1f, timedOverlay.getOverlaySettings(1_500_000L).alphaScale, 0.001f)
+        assertEquals(0f, timedOverlay.getOverlaySettings(3_000_000L).alphaScale, 0.001f)
+
+        // MultiTrackPreviewController decoder cap & source time mapping
+        val controller = com.example.frameforge.media.MultiTrackPreviewController(maxDecodersOverride = 2)
+        assertEquals(2, controller.resolvedDecoderCap())
+        val vClip = com.example.frameforge.model.NleVisualClip(
+            timelineStartMs = 1_000L,
+            durationMs = 2_000L,
+            sourceStartMs = 500L,
+            sourceDurationMs = 5_000L,
+            speed = 2.0f
+        )
+        assertEquals(1_500L, com.example.frameforge.media.MultiTrackPreviewController.computeSourceTimeMs(vClip, 1_500L))
+    }
+
+    @Test
+    fun testViewModelCreatesV3VideoProjectAndNleMutations() {
+        val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.app.Application>()
+        val vm = com.example.frameforge.viewmodel.StudioViewModel(app)
+        vm.createNewProject(
+            name = "Pro Video Cut",
+            width = 1920,
+            height = 1080,
+            fps = 30,
+            totalFrames = 90,
+            projectType = com.example.frameforge.model.ProjectType.VIDEO
+        )
+        val created = vm.project.value
+        assertEquals(3, created.schemaVersion)
+        assertEquals(com.example.frameforge.model.ProjectType.VIDEO, created.projectType)
+        assertEquals(1, created.videoTracks.size)
+        assertEquals("V1", created.videoTracks.first().name)
+
+        vm.addNleVideoTrack()
+        assertEquals(2, vm.project.value.videoTracks.size)
+        assertEquals("V2", vm.project.value.videoTracks[1].name)
+
+        vm.setTimelinePositionMs(1_500L)
+        assertEquals(1_500L, vm.timelinePositionMs.value)
+        assertEquals(45, vm.currentFrame.value)
+    }
 }
 

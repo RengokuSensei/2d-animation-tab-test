@@ -14,6 +14,10 @@ import com.example.frameforge.model.CanvasBackgroundPreset
 import com.example.frameforge.model.DrawingCel
 import com.example.frameforge.model.DrawingStroke
 import com.example.frameforge.model.EasingCurve
+import com.example.frameforge.model.NleSchemaMigration
+import com.example.frameforge.model.NleTransform
+import com.example.frameforge.model.NleVideoTrack
+import com.example.frameforge.model.NleVisualClip
 import com.example.frameforge.model.ObjectTransformTrack
 import com.example.frameforge.model.ProjectType
 import com.example.frameforge.model.SkeletonRig
@@ -22,6 +26,7 @@ import com.example.frameforge.model.ToolType
 import com.example.frameforge.model.TransformKeyframe
 import com.example.frameforge.model.VideoPipTransform
 import com.example.frameforge.model.VideoRotoscopingTrack
+import com.example.frameforge.model.VisualClipKind
 import com.example.frameforge.pdf.PdfDocumentTrack
 import com.example.frameforge.pdf.PdfImportMode
 import com.example.frameforge.pdf.PdfResolutionPreset
@@ -70,7 +75,15 @@ class ProjectStorage(private val context: Context) {
                     CanvasBackgroundPreset.STUDIO_PAPER
                 }
                 val vObj = json.optJSONObject("videoTrack")
-                val clipsCount = vObj?.optJSONArray("clips")?.length() ?: 0
+                val vTracksArr = json.optJSONArray("videoTracks")
+                val vTracksClips = if (vTracksArr != null) {
+                    var count = 0
+                    for (i in 0 until vTracksArr.length()) {
+                        count += vTracksArr.optJSONObject(i)?.optJSONArray("clips")?.length() ?: 0
+                    }
+                    count
+                } else 0
+                val clipsCount = maxOf(vObj?.optJSONArray("clips")?.length() ?: 0, vTracksClips)
                 val celsArr = json.optJSONArray("cels")
                 var strokes = 0
                 if (celsArr != null) {
@@ -144,6 +157,7 @@ class ProjectStorage(private val context: Context) {
     }
 
     fun deleteProject(projectId: String): Boolean {
+        ProjectMediaStore.deleteProjectMedia(context, projectId)
         val file = File(projectsDir, "$projectId.ffproj")
         return if (file.exists()) file.delete() else true
     }
@@ -385,7 +399,12 @@ class ProjectStorage(private val context: Context) {
 
     internal fun serializeProject(p: AnimationProject): JSONObject {
         val root = JSONObject()
-        root.put("schemaVersion", p.schemaVersion.coerceAtLeast(2))
+        val effectiveSchema = if (p.videoTracks.isNotEmpty() || p.schemaVersion >= 3) {
+            p.schemaVersion.coerceAtLeast(3)
+        } else {
+            p.schemaVersion.coerceAtLeast(2)
+        }
+        root.put("schemaVersion", effectiveSchema)
         root.put("projectType", p.projectType.name)
         root.put("id", p.id)
         root.put("name", p.name)
@@ -583,6 +602,53 @@ class ProjectStorage(private val context: Context) {
             })
         }
         root.put("objectTracks", objArr)
+
+        // Schema v3 Multi-Track Visual Tracks (V1..Vn)
+        if (p.videoTracks.isNotEmpty()) {
+            val vTracksArr = JSONArray()
+            p.videoTracks.forEach { track ->
+                val tClipsArr = JSONArray()
+                track.clips.forEach { clip ->
+                    tClipsArr.put(JSONObject().apply {
+                        put("id", clip.id)
+                        put("kind", clip.kind.name)
+                        put("title", clip.title)
+                        put("timelineStartMs", clip.timelineStartMs)
+                        put("durationMs", clip.durationMs)
+                        put("sourceStartMs", clip.sourceStartMs)
+                        put("sourceDurationMs", clip.sourceDurationMs)
+                        put("speed", clip.speed.toDouble())
+                        put("colorHex", clip.colorHex)
+                        put("sourceUri", clip.sourceUri ?: "")
+                        put("sourceProjectId", clip.sourceProjectId ?: "")
+                        put("animated", clip.animated)
+                        put("frameRate", clip.frameRate)
+                        put("keyframeTrackId", clip.keyframeTrackId ?: "")
+                        put("transform", JSONObject().apply {
+                            put("xPct", clip.transform.xPct.toDouble())
+                            put("yPct", clip.transform.yPct.toDouble())
+                            put("scaleX", clip.transform.scaleX.toDouble())
+                            put("scaleY", clip.transform.scaleY.toDouble())
+                            put("rotationDeg", clip.transform.rotationDeg.toDouble())
+                            put("opacity", clip.transform.opacity.toDouble())
+                            put("flipH", clip.transform.flipH)
+                            put("flipV", clip.transform.flipV)
+                        })
+                    })
+                }
+                vTracksArr.put(JSONObject().apply {
+                    put("id", track.id)
+                    put("name", track.name)
+                    put("zOrder", track.zOrder)
+                    put("isVisible", track.isVisible)
+                    put("isLocked", track.isLocked)
+                    put("blendMode", track.blendMode.name)
+                    put("opacity", track.opacity.toDouble())
+                    put("clips", tClipsArr)
+                })
+            }
+            root.put("videoTracks", vTracksArr)
+        }
 
         return root
     }
@@ -877,6 +943,80 @@ class ProjectStorage(private val context: Context) {
             }
         }
 
+        val videoTracks = mutableListOf<NleVideoTrack>()
+        val vTracksArr = json.optJSONArray("videoTracks")
+        if (vTracksArr != null) {
+            for (i in 0 until vTracksArr.length()) {
+                val tObj = vTracksArr.getJSONObject(i)
+                val blendName = tObj.optString("blendMode", BlendModeType.NORMAL.name)
+                val blend = try { BlendModeType.valueOf(blendName) } catch (_: Exception) { BlendModeType.NORMAL }
+                val parsedClips = mutableListOf<NleVisualClip>()
+                val tcArr = tObj.optJSONArray("clips")
+                if (tcArr != null) {
+                    for (j in 0 until tcArr.length()) {
+                        val cObj = tcArr.getJSONObject(j)
+                        val kindName = cObj.optString("kind", VisualClipKind.VIDEO.name)
+                        val kind = try { VisualClipKind.valueOf(kindName) } catch (_: Exception) { VisualClipKind.VIDEO }
+                        val trObj = cObj.optJSONObject("transform")
+                        val tr = if (trObj != null) {
+                            NleTransform(
+                                xPct = trObj.optDouble("xPct", 0.5).toFloat(),
+                                yPct = trObj.optDouble("yPct", 0.5).toFloat(),
+                                scaleX = trObj.optDouble("scaleX", 1.0).toFloat(),
+                                scaleY = trObj.optDouble("scaleY", 1.0).toFloat(),
+                                rotationDeg = trObj.optDouble("rotationDeg", 0.0).toFloat(),
+                                opacity = trObj.optDouble("opacity", 1.0).toFloat(),
+                                flipH = trObj.optBoolean("flipH", false),
+                                flipV = trObj.optBoolean("flipV", false)
+                            )
+                        } else {
+                            NleTransform()
+                        }
+                        parsedClips.add(
+                            NleVisualClip(
+                                id = cObj.optString("id", java.util.UUID.randomUUID().toString()),
+                                kind = kind,
+                                title = cObj.optString("title", "Clip"),
+                                timelineStartMs = cObj.optLong("timelineStartMs", 0L),
+                                durationMs = cObj.optLong("durationMs", 2_000L),
+                                sourceStartMs = cObj.optLong("sourceStartMs", 0L),
+                                sourceDurationMs = cObj.optLong("sourceDurationMs", 0L),
+                                speed = cObj.optDouble("speed", 1.0).toFloat(),
+                                colorHex = cObj.optLong("colorHex", 0xFF6C7BFF),
+                                sourceUri = cObj.optString("sourceUri", "").ifEmpty { null },
+                                sourceProjectId = cObj.optString("sourceProjectId", "").ifEmpty { null },
+                                animated = cObj.optBoolean("animated", false),
+                                frameRate = cObj.optInt("frameRate", 24),
+                                transform = tr,
+                                keyframeTrackId = cObj.optString("keyframeTrackId", "").ifEmpty { null }
+                            )
+                        )
+                    }
+                }
+                videoTracks.add(
+                    NleVideoTrack(
+                        id = tObj.optString("id", "track_v${i + 1}"),
+                        name = tObj.optString("name", "V${i + 1}"),
+                        zOrder = tObj.optInt("zOrder", i),
+                        isVisible = tObj.optBoolean("isVisible", true),
+                        isLocked = tObj.optBoolean("isLocked", false),
+                        blendMode = blend,
+                        opacity = tObj.optDouble("opacity", 1.0).toFloat(),
+                        clips = parsedClips
+                    )
+                )
+            }
+        } else {
+            videoTracks.addAll(
+                NleSchemaMigration.migrateLegacyVideoTrack(
+                    legacyTrack = videoTrack,
+                    projectType = projectType,
+                    totalFrames = totalFrames,
+                    fps = fps
+                )
+            )
+        }
+
         return AnimationProject(
             id = id,
             schemaVersion = schemaVersion,
@@ -894,6 +1034,7 @@ class ProjectStorage(private val context: Context) {
             boneRig = rig,
             boneKeyframes = boneKeyframes,
             videoTrack = videoTrack,
+            videoTracks = videoTracks,
             audioTrack = audioTrack,
             pdfTrack = pdfTrack,
             objectTracks = objectTracks,

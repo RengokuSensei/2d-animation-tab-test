@@ -14,6 +14,7 @@ import com.example.frameforge.model.ProjectType
 import com.example.frameforge.preflight.HardwareDiagnosticsBridge
 import com.example.frameforge.preflight.HardwareDiagnosticsDialog
 import com.example.frameforge.ui.a2.A2StudioScreen
+import com.example.frameforge.ui.videoeditor.VideoEditorScreen
 import com.example.frameforge.viewmodel.StudioViewModel
 
 enum class HomeScreenRoute {
@@ -83,11 +84,20 @@ fun HomeNavHost(
             )
         }
 
-        HomeScreenRoute.STUDIO_DRAW,
         HomeScreenRoute.STUDIO_VIDEO -> {
+            VideoEditorScreen(
+                viewModel = viewModel,
+                onNavigateHome = {
+                    route = HomeScreenRoute.HOME
+                    refreshSignal++
+                }
+            )
+        }
+
+        HomeScreenRoute.STUDIO_DRAW -> {
             A2StudioScreen(
                 viewModel = viewModel,
-                isVideoWorkspace = (route == HomeScreenRoute.STUDIO_VIDEO || activeProject.projectType == ProjectType.VIDEO),
+                isVideoWorkspace = false,
                 onNavigateHome = {
                     route = HomeScreenRoute.HOME
                     refreshSignal++

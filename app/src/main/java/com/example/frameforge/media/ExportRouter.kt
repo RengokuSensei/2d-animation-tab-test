@@ -8,6 +8,7 @@ import com.example.frameforge.engine.DrawingEngine
 import com.example.frameforge.export.ProjectStorage
 import com.example.frameforge.model.AnimationProject
 import com.example.frameforge.model.ProjectType
+import com.example.frameforge.model.VisualClipKind
 import com.example.frameforge.preflight.HardwareDiagnosticsBridge
 import java.io.File
 
@@ -25,8 +26,11 @@ object ExportRouter {
         useMedia3Export: Boolean = BuildConfig.USE_MEDIA3_EXPORT
     ): Boolean {
         if (!useMedia3Export) return false
-        val hasRealClips = project.videoTrack.clips.any { it.isCustomVideo && !it.videoUri.isNullOrBlank() }
-        if (!hasRealClips) return false
+        val hasNleClips = project.resolvedVideoTracks().any { track ->
+            track.isVisible && track.clips.any { it.kind == VisualClipKind.VIDEO && !it.sourceUri.isNullOrBlank() }
+        }
+        val hasLegacyClips = project.videoTrack.clips.any { it.isCustomVideo && !it.videoUri.isNullOrBlank() }
+        if (!hasNleClips && !hasLegacyClips) return false
         return project.projectType == ProjectType.VIDEO
     }
 

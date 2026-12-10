@@ -12,10 +12,17 @@ import com.example.frameforge.ai.ColorPaletteSuggestion
 import com.example.frameforge.engine.DrawingEngine
 import com.example.frameforge.engine.InverseKinematics
 import com.example.frameforge.engine.ProceduralMotion
+import com.example.frameforge.export.ProjectMediaStore
 import com.example.frameforge.export.ProjectStorage
 import com.example.frameforge.log.AppLogger
 import com.example.frameforge.model.A2VideoClip
+import com.example.frameforge.model.NleSchemaMigration
+import com.example.frameforge.model.NleTimelineEngine
+import com.example.frameforge.model.NleTransform
+import com.example.frameforge.model.NleVideoTrack
+import com.example.frameforge.model.NleVisualClip
 import com.example.frameforge.model.VideoPipTransform
+import com.example.frameforge.model.VisualClipKind
 import com.example.frameforge.model.AnimationLayer
 import com.example.frameforge.model.AnimationProject
 import com.example.frameforge.model.BoneKeyframe
@@ -126,6 +133,12 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _currentFrame = MutableStateFlow(0)
     val currentFrame: StateFlow<Int> = _currentFrame.asStateFlow()
+
+    private val _timelinePositionMs = MutableStateFlow(0L)
+    val timelinePositionMs: StateFlow<Long> = _timelinePositionMs.asStateFlow()
+
+    private val _selectedNleClipId = MutableStateFlow<String?>(null)
+    val selectedNleClipId: StateFlow<String?> = _selectedNleClipId.asStateFlow()
 
     private val _activeLayerId = MutableStateFlow("layer_sketch")
     val activeLayerId: StateFlow<String> = _activeLayerId.asStateFlow()
@@ -937,6 +950,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         if (loaded != null) {
             _project.value = loaded
             _currentFrame.value = 0
+            _timelinePositionMs.value = 0L
+            _selectedNleClipId.value = loaded.resolvedVideoTracks().flatMap { it.clips }.firstOrNull()?.id
             if (loaded.layers.isNotEmpty()) {
                 _activeLayerId.value = loaded.layers.first().id
             }
@@ -976,6 +991,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         pushHistory()
         val safeFrames = totalFrames.coerceIn(1, 7200)
         val newProj = AnimationProject(
+            schemaVersion = if (projectType == ProjectType.VIDEO) 3 else 2,
             projectType = projectType,
             name = name.ifBlank {
                 if (projectType == ProjectType.VIDEO) "Video Sequence" else "New Animation"
@@ -986,7 +1002,12 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             fps = fps.coerceIn(1, 60),
             totalFrames = safeFrames,
             backgroundPreset = backgroundPreset,
-            backgroundColorArgb = backgroundColorArgb
+            backgroundColorArgb = backgroundColorArgb,
+            videoTracks = if (projectType == ProjectType.VIDEO) {
+                listOf(NleVideoTrack(id = "track_v1", name = "V1", zOrder = 0))
+            } else {
+                emptyList()
+            }
         )
         val initialCels = if (projectType == ProjectType.DRAW) {
             val cels = mutableListOf<DrawingCel>()
@@ -1002,6 +1023,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
         _project.value = newProj.copy(cels = initialCels)
         _currentFrame.value = 0
+        _timelinePositionMs.value = 0L
+        _selectedNleClipId.value = null
         _activeLayerId.value = newProj.layers.first().id
         undoStack.clear()
         redoStack.clear()
@@ -1636,11 +1659,18 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 val context = getApplication<Application>()
-                val cacheFile = File(context.cacheDir, "vid_${System.currentTimeMillis()}.mp4")
-                context.contentResolver.openInputStream(uri)?.use { input ->
-                    FileOutputStream(cacheFile).use { out -> input.copyTo(out) }
+                val projSnapshot = _project.value
+                val savedFile = ProjectMediaStore.persistImportedVideo(
+                    context = context,
+                    projectId = projSnapshot.id,
+                    sourceUri = uri,
+                    displayName = fileName
+                ) ?: File(context.cacheDir, "vid_${System.currentTimeMillis()}.mp4").also { fallback ->
+                    context.contentResolver.openInputStream(uri)?.use { input ->
+                        FileOutputStream(fallback).use { out -> input.copyTo(out) }
+                    }
                 }
-                val localPath = cacheFile.absolutePath
+                val localPath = savedFile.absolutePath
 
                 var durationMs = 0L
                 val mmr = MediaMetadataRetriever()
@@ -1653,30 +1683,50 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
                 withContext(Dispatchers.Main) {
                     pushHistory()
-                    val existingRealClips = _project.value.videoTrack.clips.filter { it.isCustomVideo && !it.videoUri.isNullOrBlank() }
-                    val newStart = if (existingRealClips.isEmpty()) 0f else (existingRealClips.maxOf { it.endPct } + 1f).coerceAtMost(85f)
-                    val newEnd = if (existingRealClips.isEmpty()) 100f else (newStart + 35f).coerceAtMost(100f)
-
-                    val newClip = A2VideoClip(
-                        title = fileName,
-                        startPct = newStart,
-                        endPct = newEnd,
-                        sourceStartMs = 0L,
-                        sourceDurationMs = durationMs,
-                        speed = 1.0f,
-                        colorHex = 0xFF10B981,
-                        isCustomVideo = true,
-                        videoUri = localPath
-                    )
-
-                    _project.update { p ->
-                        val updated = p.videoTrack.copy(
-                            isEnabled = true,
-                            clips = existingRealClips + newClip,
-                            selectedClipId = newClip.id,
-                            pipTransform = p.videoTrack.pipTransform.copy(isVisible = true)
+                    val curProj = _project.value
+                    if (curProj.projectType == ProjectType.VIDEO) {
+                        val safeDurMs = durationMs.coerceAtLeast(500L)
+                        val v1Id = curProj.resolvedVideoTracks().minByOrNull { it.zOrder }?.id
+                        val nleClip = NleVisualClip(
+                            kind = VisualClipKind.VIDEO,
+                            title = fileName,
+                            timelineStartMs = 0L,
+                            durationMs = safeDurMs,
+                            sourceStartMs = 0L,
+                            sourceDurationMs = safeDurMs,
+                            speed = 1.0f,
+                            colorHex = 0xFF6C7BFF,
+                            sourceUri = localPath
                         )
-                        p.copy(videoTrack = updated)
+                        val nextProj = NleTimelineEngine.appendClip(curProj, v1Id, nleClip)
+                        _project.value = nextProj
+                        _selectedNleClipId.value = nleClip.id
+                    } else {
+                        val existingRealClips = curProj.videoTrack.clips.filter { it.isCustomVideo && !it.videoUri.isNullOrBlank() }
+                        val newStart = if (existingRealClips.isEmpty()) 0f else (existingRealClips.maxOf { it.endPct } + 1f).coerceAtMost(85f)
+                        val newEnd = if (existingRealClips.isEmpty()) 100f else (newStart + 35f).coerceAtMost(100f)
+
+                        val newClip = A2VideoClip(
+                            title = fileName,
+                            startPct = newStart,
+                            endPct = newEnd,
+                            sourceStartMs = 0L,
+                            sourceDurationMs = durationMs,
+                            speed = 1.0f,
+                            colorHex = 0xFF10B981,
+                            isCustomVideo = true,
+                            videoUri = localPath
+                        )
+
+                        _project.update { p ->
+                            val updated = p.videoTrack.copy(
+                                isEnabled = true,
+                                clips = existingRealClips + newClip,
+                                selectedClipId = newClip.id,
+                                pipTransform = p.videoTrack.pipTransform.copy(isVisible = true)
+                            )
+                            p.copy(videoTrack = updated)
+                        }
                     }
 
                     AppLogger.video("IMPORT_REAL_VIDEO", "Imported video '$fileName' ($durationMs ms) -> $localPath")
@@ -2741,6 +2791,279 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     fun cancelRenderFarmJob() {
         _renderFarmProgress.value = RenderProgressUpdate(state = RenderJobState.IDLE)
+    }
+
+    // --- SCHEMA V3 MULTI-TRACK VIDEO EDITOR ACTIONS (UI-2A) ---
+
+    fun setTimelinePositionMs(positionMs: Long) {
+        val totalMs = _project.value.resolvedTimelineDurationMs().coerceAtLeast(100L)
+        val clamped = positionMs.coerceIn(0L, totalMs)
+        _timelinePositionMs.value = clamped
+        val fps = _project.value.fps.coerceAtLeast(1)
+        val frameIdx = ((clamped * fps) / 1_000L).toInt().coerceIn(0, (_project.value.totalFrames - 1).coerceAtLeast(0))
+        _currentFrame.value = frameIdx
+    }
+
+    fun selectNleClip(clipId: String?) {
+        _selectedNleClipId.value = clipId
+    }
+
+    fun ensureVideoTracksReady() {
+        val cur = _project.value
+        if (cur.projectType == ProjectType.VIDEO && cur.videoTracks.isEmpty()) {
+            _project.value = NleTimelineEngine.ensureBaseTrack(cur)
+        }
+    }
+
+    fun addNleVideoTrack() {
+        pushHistory()
+        _project.value = NleTimelineEngine.addVideoTrack(_project.value)
+        showStatus("Added video track")
+    }
+
+    fun toggleNleTrackVisibility(trackId: String) {
+        pushHistory()
+        _project.value = NleTimelineEngine.toggleTrackVisibility(_project.value, trackId)
+    }
+
+    fun toggleNleTrackLock(trackId: String) {
+        pushHistory()
+        _project.value = NleTimelineEngine.toggleTrackLock(_project.value, trackId)
+    }
+
+    fun setNleTrackOpacity(trackId: String, opacity: Float) {
+        _project.value = NleTimelineEngine.setTrackOpacity(_project.value, trackId, opacity)
+    }
+
+    fun deleteEmptyNleTrack(trackId: String) {
+        pushHistory()
+        _project.value = NleTimelineEngine.deleteEmptyTrack(_project.value, trackId)
+    }
+
+    fun importVideoToTrack(uri: Uri, fileName: String, targetTrackId: String? = null) {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val context = getApplication<Application>()
+                val projId = _project.value.id
+                val savedFile = ProjectMediaStore.persistImportedVideo(context, projId, uri, fileName)
+                    ?: run {
+                        withContext(Dispatchers.Main) { showStatus("Could not read selected video") }
+                        return@launch
+                    }
+                var durationMs = 0L
+                val mmr = MediaMetadataRetriever()
+                try {
+                    mmr.setDataSource(savedFile.absolutePath)
+                    durationMs = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                } finally {
+                    runCatching { mmr.release() }
+                }
+                val safeDur = durationMs.coerceAtLeast(500L)
+                withContext(Dispatchers.Main) {
+                    pushHistory()
+                    val clip = NleVisualClip(
+                        kind = VisualClipKind.VIDEO,
+                        title = fileName,
+                        timelineStartMs = 0L,
+                        durationMs = safeDur,
+                        sourceStartMs = 0L,
+                        sourceDurationMs = safeDur,
+                        speed = 1.0f,
+                        colorHex = 0xFF6C7BFF,
+                        sourceUri = savedFile.absolutePath
+                    )
+                    _project.value = NleTimelineEngine.appendClip(_project.value, targetTrackId, clip)
+                    _selectedNleClipId.value = clip.id
+                    storage.saveProject(_project.value)
+                    showStatus("Added '$fileName' (${safeDur / 1000f}s)")
+                }
+            } catch (e: Exception) {
+                AppLogger.e("IMPORT_VIDEO_V3", "Failed video import", e)
+                withContext(Dispatchers.Main) { showStatus("Import failed: ${e.message}") }
+            }
+        }
+    }
+
+    fun importDrawingProjectAsSticker(
+        drawProjectId: String,
+        targetTrackId: String? = null
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val context = getApplication<Application>()
+                val drawProj = storage.loadProject(drawProjectId) ?: return@launch
+                val bmp = DrawingEngine.compositeFrame(
+                    width = drawProj.canvasWidth,
+                    height = drawProj.canvasHeight,
+                    frameIndex = 0,
+                    layers = drawProj.layers,
+                    cels = drawProj.cels,
+                    backgroundColor = null,
+                    totalFrames = drawProj.totalFrames,
+                    fps = drawProj.fps
+                )
+                val stickerId = java.util.UUID.randomUUID().toString()
+                val persisted = ProjectMediaStore.persistStickerBitmap(
+                    context = context,
+                    projectId = _project.value.id,
+                    stickerId = stickerId,
+                    bitmap = bmp
+                )
+                if (!bmp.isRecycled) bmp.recycle()
+                if (persisted == null) {
+                    withContext(Dispatchers.Main) { showStatus("Could not persist sticker PNG") }
+                    return@launch
+                }
+                withContext(Dispatchers.Main) {
+                    pushHistory()
+                    val ensured = NleTimelineEngine.ensureBaseTrack(_project.value)
+                    val stickerTrack = if (targetTrackId != null) {
+                        ensured
+                    } else if (ensured.videoTracks.size < 2) {
+                        NleTimelineEngine.addVideoTrack(ensured)
+                    } else {
+                        ensured
+                    }
+                    val dstTrackId = targetTrackId ?: stickerTrack.videoTracks.maxByOrNull { it.zOrder }?.id
+                    val clip = NleVisualClip(
+                        id = stickerId,
+                        kind = VisualClipKind.DRAWING_STICKER,
+                        title = "${drawProj.name} Sticker",
+                        timelineStartMs = _timelinePositionMs.value,
+                        durationMs = 3_000L.coerceAtMost(stickerTrack.resolvedTimelineDurationMs().coerceAtLeast(1_500L)),
+                        colorHex = 0xFFE87148,
+                        sourceUri = persisted.absolutePath,
+                        sourceProjectId = drawProj.id,
+                        transform = NleTransform(xPct = 0.5f, yPct = 0.5f, scaleX = 0.65f, scaleY = 0.65f)
+                    )
+                    _project.value = NleTimelineEngine.appendClip(stickerTrack, dstTrackId, clip)
+                    _selectedNleClipId.value = clip.id
+                    storage.saveProject(_project.value)
+                    showStatus("Added Sticker: ${drawProj.name}")
+                }
+            } catch (e: Exception) {
+                AppLogger.e("IMPORT_STICKER_V3", "Failed sticker import", e)
+                withContext(Dispatchers.Main) { showStatus("Sticker import failed: ${e.message}") }
+            }
+        }
+    }
+
+    fun importImageUriAsSticker(uri: Uri, fileName: String, targetTrackId: String? = null) {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val context = getApplication<Application>()
+                val rawBmp = context.contentResolver.openInputStream(uri)?.use { stream ->
+                    android.graphics.BitmapFactory.decodeStream(stream)
+                }
+                if (rawBmp == null) {
+                    withContext(Dispatchers.Main) { showStatus("Unsupported sticker image") }
+                    return@launch
+                }
+                val stickerId = java.util.UUID.randomUUID().toString()
+                val persisted = ProjectMediaStore.persistStickerBitmap(context, _project.value.id, stickerId, rawBmp)
+                if (!rawBmp.isRecycled) rawBmp.recycle()
+                if (persisted == null) return@launch
+                withContext(Dispatchers.Main) {
+                    pushHistory()
+                    val ensured = NleTimelineEngine.ensureBaseTrack(_project.value)
+                    val withOverlay = if (targetTrackId == null && ensured.videoTracks.size < 2) {
+                        NleTimelineEngine.addVideoTrack(ensured)
+                    } else ensured
+                    val dstId = targetTrackId ?: withOverlay.videoTracks.maxByOrNull { it.zOrder }?.id
+                    val clip = NleVisualClip(
+                        id = stickerId,
+                        kind = VisualClipKind.DRAWING_STICKER,
+                        title = fileName,
+                        timelineStartMs = _timelinePositionMs.value,
+                        durationMs = 3_000L.coerceAtMost(withOverlay.resolvedTimelineDurationMs().coerceAtLeast(1_500L)),
+                        colorHex = 0xFFE87148,
+                        sourceUri = persisted.absolutePath,
+                        transform = NleTransform(xPct = 0.5f, yPct = 0.5f, scaleX = 0.6f, scaleY = 0.6f)
+                    )
+                    _project.value = NleTimelineEngine.appendClip(withOverlay, dstId, clip)
+                    _selectedNleClipId.value = clip.id
+                    storage.saveProject(_project.value)
+                    showStatus("Added Image Sticker: $fileName")
+                }
+            } catch (e: Exception) {
+                AppLogger.e("IMPORT_IMG_STICKER", "Failed image sticker import", e)
+            }
+        }
+    }
+
+    fun splitSelectedOrPlayheadNleClip(clipId: String? = null, atMs: Long? = null) {
+        val pos = atMs ?: _timelinePositionMs.value
+        val cur = _project.value
+        val targetId = clipId
+            ?: _selectedNleClipId.value?.takeIf { id ->
+                val found = NleTimelineEngine.findClip(cur, id)?.second
+                found != null && pos in (found.timelineStartMs + 200L)..(found.timelineEndMs - 200L)
+            }
+            ?: NleTimelineEngine.activeClipsAtTime(cur, pos).lastOrNull()?.second?.id
+            ?: _selectedNleClipId.value
+        if (targetId == null) {
+            showStatus("Move playhead inside a clip to split")
+            return
+        }
+        pushHistory()
+        val (updated, secondId) = NleTimelineEngine.splitClipAt(cur, targetId, pos)
+        if (secondId != null) {
+            _project.value = updated
+            _selectedNleClipId.value = secondId
+            showStatus("Split clip at ${pos / 1000f}s")
+        } else {
+            showStatus("Clip too short or playhead at edge")
+        }
+    }
+
+    fun trimNleClipIn(clipId: String, newStartMs: Long) {
+        _project.value = NleTimelineEngine.trimClipIn(_project.value, clipId, newStartMs)
+    }
+
+    fun trimNleClipOut(clipId: String, newEndMs: Long) {
+        _project.value = NleTimelineEngine.trimClipOut(_project.value, clipId, newEndMs)
+    }
+
+    fun moveNleClip(
+        clipId: String,
+        targetTrackId: String?,
+        requestedStartMs: Long,
+        magneticSnap: Boolean
+    ): Long? {
+        val (updated, guideMs) = NleTimelineEngine.moveClip(
+            project = _project.value,
+            clipId = clipId,
+            targetTrackId = targetTrackId,
+            requestedStartMs = requestedStartMs,
+            magneticSnap = magneticSnap,
+            playheadMs = _timelinePositionMs.value
+        )
+        _project.value = updated
+        return guideMs
+    }
+
+    fun deleteNleClip(clipId: String? = null, ripple: Boolean = false) {
+        val target = clipId ?: _selectedNleClipId.value ?: return
+        pushHistory()
+        _project.value = NleTimelineEngine.deleteClip(_project.value, target, ripple)
+        if (_selectedNleClipId.value == target) {
+            _selectedNleClipId.value = _project.value.resolvedVideoTracks().flatMap { it.clips }.firstOrNull()?.id
+        }
+        showStatus(if (ripple) "Ripple deleted clip" else "Deleted clip")
+    }
+
+    fun setNleClipSpeed(clipId: String, speed: Float) {
+        pushHistory()
+        _project.value = NleTimelineEngine.setClipSpeed(_project.value, clipId, speed)
+        showStatus("Clip speed: ${speed}x")
+    }
+
+    fun updateNleClipTransform(clipId: String, transform: NleTransform) {
+        _project.value = NleTimelineEngine.updateClipTransform(_project.value, clipId, transform)
+    }
+
+    fun captureNleHistoryCheckpoint() {
+        pushHistory()
     }
 }
 

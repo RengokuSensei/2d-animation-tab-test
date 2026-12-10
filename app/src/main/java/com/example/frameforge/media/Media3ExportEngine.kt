@@ -2,8 +2,10 @@ package com.example.frameforge.media
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RectF
 import android.net.Uri
@@ -12,13 +14,16 @@ import androidx.annotation.OptIn
 import androidx.media3.common.Effect
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.OverlaySettings
 import androidx.media3.common.SpeedParameters
+import androidx.media3.common.VideoCompositorSettings
 import androidx.media3.common.audio.SpeedProvider
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.BitmapOverlay
 import androidx.media3.effect.FrameDropEffect
 import androidx.media3.effect.OverlayEffect
 import androidx.media3.effect.Presentation
+import androidx.media3.effect.StaticOverlaySettings
 import androidx.media3.effect.TextureOverlay
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.EditedMediaItem
@@ -32,6 +37,10 @@ import com.example.frameforge.cinema.ColorGradingState
 import com.example.frameforge.log.AppLogger
 import com.example.frameforge.model.A2VideoClip
 import com.example.frameforge.model.AnimationProject
+import com.example.frameforge.model.NleTransform
+import com.example.frameforge.model.NleVideoTrack
+import com.example.frameforge.model.NleVisualClip
+import com.example.frameforge.model.VisualClipKind
 import com.example.frameforge.preflight.HardwareProfile
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -65,12 +74,29 @@ data class DrawExportStats(
 )
 
 /**
- * Hardware Media3 [Transformer] exporter for Phase 3B-2A (VIDEO projects + static Drawing Sticker).
- * - Uses official Maven `androidx.media3:media3-transformer` & `media3-effect`.
- * - Preserves audio streams cleanly (even across mixed audio + silent clip sequences via
- *   `experimentalSetForceAudioTrack(true)`) and preserves pitch under speed edits.
- * - Exports full-frame aspect-fitted video respecting source rotation metadata, with the static
- *   Drawing Sticker composited on top via [OverlayEffect] + [BitmapOverlay].
+ * Timed GPU overlay wrapping a single pre-rendered RGBA sticker bitmap.
+ * Uploads the GPU texture once and toggles [OverlaySettings.getAlphaScale] at
+ * `[startUs, endUs]` without per-frame texture re-uploads.
+ */
+@OptIn(UnstableApi::class)
+class TimedStickerBitmapOverlay(
+    private val overlayBitmap: Bitmap,
+    val startUs: Long,
+    val endUs: Long
+) : BitmapOverlay() {
+    private val visibleSettings = StaticOverlaySettings.Builder().setAlphaScale(1f).build()
+    private val hiddenSettings = StaticOverlaySettings.Builder().setAlphaScale(0f).build()
+
+    override fun getBitmap(presentationTimeUs: Long): Bitmap = overlayBitmap
+
+    override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings {
+        return if (presentationTimeUs in startUs..endUs) visibleSettings else hiddenSettings
+    }
+}
+
+/**
+ * Hardware Media3 [Transformer] exporter for VIDEO (`V1..Vn` + persisted transformed Drawing Stickers)
+ * and DRAW+Underlay projects.
  */
 @OptIn(UnstableApi::class)
 object Media3ExportEngine {
@@ -86,14 +112,12 @@ object Media3ExportEngine {
         stickerFlipV: Boolean = false,
         onProgress: ((Float) -> Unit)? = null
     ): Boolean {
-        val realClips = project.videoTrack.clips
-            .filter { it.isCustomVideo && !it.videoUri.isNullOrBlank() }
-        if (realClips.isEmpty()) return false
-
-        val timelineDurationMs = ((project.totalFrames.coerceAtLeast(1) * 1_000L) / project.fps.coerceAtLeast(1))
-            .coerceAtLeast(100L)
-        val specs = computeVideoClipSpecs(realClips, timelineDurationMs)
-        if (specs.isEmpty()) return false
+        val resolvedTracks = project.resolvedVideoTracks().filter { it.isVisible }.sortedBy { it.zOrder }
+        val nleVideoTracks = resolvedTracks.filter { t ->
+            t.clips.any { it.kind == VisualClipKind.VIDEO && !it.sourceUri.isNullOrBlank() }
+        }
+        val legacyClips = project.videoTrack.clips.filter { it.isCustomVideo && !it.videoUri.isNullOrBlank() }
+        if (nleVideoTracks.isEmpty() && legacyClips.isEmpty()) return false
 
         val exportFps = resolveVideoProjectOutputFps(
             projectFps = project.fps,
@@ -106,70 +130,196 @@ object Media3ExportEngine {
             maxSafeHeight = hardwareProfile?.maxSafeHeight ?: 2160
         )
 
-        var preparedOverlayBmp: Bitmap? = null
+        val allocatedBitmaps = mutableListOf<Bitmap>()
+        var bgSwatchFile: File? = null
         try {
-            val activeSticker = stickerBitmap?.takeIf { !it.isRecycled && it.width > 0 && it.height > 0 }
-            if (activeSticker != null) {
-                preparedOverlayBmp = prepareStaticStickerOverlayBitmap(
-                    sticker = activeSticker,
-                    outWidth = outW,
-                    outHeight = outH,
-                    opacity = stickerOpacity,
-                    flipH = stickerFlipH,
-                    flipV = stickerFlipV
-                )
-            }
-
-            if (outputFile.exists()) {
-                outputFile.delete()
-            }
+            if (outputFile.exists()) outputFile.delete()
             outputFile.parentFile?.mkdirs()
 
-            val editedItems = specs.map { spec ->
-                buildEditedMediaItem(
-                    spec = spec,
-                    outWidth = outW,
-                    outHeight = outH,
-                    exportFps = exportFps
-                )
+            val bgColorInt = project.resolvedBackgroundColorInt(Color.BLACK)
+            val totalTimelineMs = project.resolvedTimelineDurationMs()
+
+            // Collect persisted transformed Drawing Stickers across all visible tracks
+            val stickerOverlays = mutableListOf<TextureOverlay>()
+            val persistedStickers = resolvedTracks.flatMap { track ->
+                track.clips
+                    .filter { it.kind == VisualClipKind.DRAWING_STICKER && !it.sourceUri.isNullOrBlank() }
+                    .sortedBy { it.timelineStartMs }
+                    .map { track to it }
             }
 
-            val sequence = EditedMediaItemSequence.Builder(
-                setOf(androidx.media3.common.C.TRACK_TYPE_AUDIO, androidx.media3.common.C.TRACK_TYPE_VIDEO)
-            )
-                .addItems(editedItems)
-                .build()
-
-            val compositionVideoEffects = mutableListOf<Effect>()
-            preparedOverlayBmp?.let { bmp ->
-                val overlays = listOf<TextureOverlay>(BitmapOverlay.createStaticBitmapOverlay(bmp))
-                compositionVideoEffects += OverlayEffect(overlays)
+            if (persistedStickers.isNotEmpty()) {
+                for ((track, clip) in persistedStickers) {
+                    val rawBmp = decodeStickerBitmap(clip.sourceUri) ?: continue
+                    val effectiveTransform = clip.transform.copy(
+                        opacity = (clip.transform.opacity * track.opacity).coerceIn(0f, 1f)
+                    )
+                    val prepared = prepareTransformedStickerOverlayBitmap(
+                        sticker = rawBmp,
+                        outWidth = outW,
+                        outHeight = outH,
+                        transform = effectiveTransform
+                    )
+                    if (!rawBmp.isRecycled) rawBmp.recycle()
+                    allocatedBitmaps += prepared
+                    val startUs = clip.timelineStartMs.coerceAtLeast(0L) * 1_000L
+                    val endUs = clip.timelineEndMs.coerceAtLeast(clip.timelineStartMs + 50L) * 1_000L
+                    stickerOverlays += TimedStickerBitmapOverlay(prepared, startUs, endUs)
+                }
+            } else {
+                val activeSticker = stickerBitmap?.takeIf { !it.isRecycled && it.width > 0 && it.height > 0 }
+                if (activeSticker != null) {
+                    val prepared = prepareStaticStickerOverlayBitmap(
+                        sticker = activeSticker,
+                        outWidth = outW,
+                        outHeight = outH,
+                        opacity = stickerOpacity,
+                        flipH = stickerFlipH,
+                        flipV = stickerFlipV
+                    )
+                    allocatedBitmaps += prepared
+                    stickerOverlays += BitmapOverlay.createStaticBitmapOverlay(prepared)
+                }
             }
 
-            val compositionBuilder = Composition.Builder(listOf(sequence))
-            if (compositionVideoEffects.isNotEmpty()) {
-                compositionBuilder.setEffects(Effects(emptyList(), compositionVideoEffects))
+            val sequences = mutableListOf<EditedMediaItemSequence>()
+            val trackTransforms = mutableListOf<Pair<NleVideoTrack, NleVisualClip?>>()
+
+            if (nleVideoTracks.isNotEmpty()) {
+                nleVideoTracks.forEachIndexed { seqIdx, track ->
+                    val items = mutableListOf<EditedMediaItem>()
+                    var coveredMs = 0L
+                    val sortedClips = track.clips
+                        .filter { it.kind == VisualClipKind.VIDEO && !it.sourceUri.isNullOrBlank() }
+                        .sortedBy { it.timelineStartMs }
+
+                    for (clip in sortedClips) {
+                        val gapMs = (clip.timelineStartMs - coveredMs).coerceAtLeast(0L)
+                        if (gapMs >= 60L) {
+                            val swatch = bgSwatchFile ?: writeSolidBgSwatchPng(context, bgColorInt).also { bgSwatchFile = it }
+                            items += buildBackgroundFillItem(swatch, gapMs, exportFps)
+                            coveredMs += gapMs
+                        }
+                        val spec = nleClipToExportSpec(clip)
+                        items += buildEditedMediaItem(
+                            spec = spec,
+                            outWidth = outW,
+                            outHeight = outH,
+                            exportFps = exportFps,
+                            removeAudio = (seqIdx > 0)
+                        )
+                        coveredMs += spec.expectedOutputMs
+                    }
+                    val tailGap = (totalTimelineMs - coveredMs).coerceAtLeast(0L)
+                    if (tailGap >= 80L && nleVideoTracks.size > 1) {
+                        val swatch = bgSwatchFile ?: writeSolidBgSwatchPng(context, bgColorInt).also { bgSwatchFile = it }
+                        items += buildBackgroundFillItem(swatch, tailGap, exportFps)
+                    }
+
+                    val trackSet = if (seqIdx == 0) {
+                        setOf(androidx.media3.common.C.TRACK_TYPE_AUDIO, androidx.media3.common.C.TRACK_TYPE_VIDEO)
+                    } else {
+                        setOf(androidx.media3.common.C.TRACK_TYPE_VIDEO)
+                    }
+                    sequences += EditedMediaItemSequence.Builder(trackSet).addItems(items).build()
+                    trackTransforms += track to sortedClips.firstOrNull()
+                }
+            } else {
+                val specs = computeVideoClipSpecs(legacyClips, totalTimelineMs)
+                if (specs.isEmpty()) return false
+                val editedItems = specs.map { spec ->
+                    buildEditedMediaItem(
+                        spec = spec,
+                        outWidth = outW,
+                        outHeight = outH,
+                        exportFps = exportFps,
+                        removeAudio = false
+                    )
+                }
+                sequences += EditedMediaItemSequence.Builder(
+                    setOf(androidx.media3.common.C.TRACK_TYPE_AUDIO, androidx.media3.common.C.TRACK_TYPE_VIDEO)
+                ).addItems(editedItems).build()
             }
-            val composition = compositionBuilder.build()
+
+            val compositionBuilder = Composition.Builder(sequences)
+            if (sequences.size > 1) {
+                compositionBuilder.setVideoCompositorSettings(object : VideoCompositorSettings {
+                    override fun getOutputSize(inputSizes: MutableList<androidx.media3.common.util.Size>): androidx.media3.common.util.Size {
+                        return androidx.media3.common.util.Size(outW, outH)
+                    }
+
+                    override fun getOverlaySettings(inputId: Int, presentationTimeUs: Long): OverlaySettings {
+                        if (inputId == 0) return StaticOverlaySettings.Builder().build()
+                        val entry = trackTransforms.getOrNull(inputId) ?: return StaticOverlaySettings.Builder().build()
+                        val (track, _) = entry
+                        val ptMs = presentationTimeUs / 1_000L
+                        val activeClip = track.clips
+                            .filter { it.kind == VisualClipKind.VIDEO }
+                            .firstOrNull { ptMs in it.timelineStartMs until it.timelineEndMs }
+                        val tr = activeClip?.transform ?: NleTransform(opacity = track.opacity)
+                        val alpha = if (activeClip == null) 0f else (tr.opacity * track.opacity).coerceIn(0f, 1f)
+                        return StaticOverlaySettings.Builder()
+                            .setAlphaScale(alpha)
+                            .setScale(tr.scaleX.coerceIn(0.1f, 4f), tr.scaleY.coerceIn(0.1f, 4f))
+                            .setRotationDegrees(-tr.rotationDeg)
+                            .setBackgroundFrameAnchor(tr.xPct * 2f - 1f, 1f - tr.yPct * 2f)
+                            .build()
+                    }
+                })
+            }
+            if (stickerOverlays.isNotEmpty()) {
+                compositionBuilder.setEffects(Effects(emptyList(), listOf(OverlayEffect(stickerOverlays))))
+            }
 
             return runTransformerOnMainLooper(
                 context = context.applicationContext,
-                composition = composition,
+                composition = compositionBuilder.build(),
                 outputFile = outputFile,
                 onProgress = onProgress
             )
         } finally {
-            preparedOverlayBmp?.let { bmp ->
+            allocatedBitmaps.forEach { bmp ->
                 if (!bmp.isRecycled) bmp.recycle()
             }
+            bgSwatchFile?.let { file -> runCatching { file.delete() } }
         }
+    }
+
+    internal fun nleClipToExportSpec(clip: NleVisualClip): VideoClipExportSpec {
+        val safeSpeed = clip.speed.coerceIn(0.25f, 4.0f)
+        val startMs = clip.sourceStartMs.coerceAtLeast(0L)
+        val desiredSourceSpanMs = (clip.durationMs.coerceAtLeast(100L) * safeSpeed).roundToLong().coerceAtLeast(50L)
+        val availSourceSpanMs = if (clip.sourceDurationMs > startMs + 50L) {
+            clip.sourceDurationMs - startMs
+        } else {
+            desiredSourceSpanMs
+        }
+        val actualSourceSpanMs = minOf(desiredSourceSpanMs, availSourceSpanMs).coerceAtLeast(50L)
+        val expectedOutputMs = (actualSourceSpanMs / safeSpeed).roundToLong().coerceAtLeast(50L)
+        return VideoClipExportSpec(
+            clipId = clip.id,
+            uri = clip.sourceUri.orEmpty(),
+            clipStartMs = startMs,
+            clipEndMs = startMs + actualSourceSpanMs,
+            speed = safeSpeed,
+            expectedOutputMs = expectedOutputMs
+        )
+    }
+
+    private fun decodeStickerBitmap(pathOrUri: String?): Bitmap? {
+        if (pathOrUri.isNullOrBlank()) return null
+        return runCatching {
+            val file = File(pathOrUri)
+            if (file.exists()) BitmapFactory.decodeFile(file.absolutePath) else null
+        }.getOrNull()
     }
 
     private fun buildEditedMediaItem(
         spec: VideoClipExportSpec,
         outWidth: Int,
         outHeight: Int,
-        exportFps: Int
+        exportFps: Int,
+        removeAudio: Boolean = false
     ): EditedMediaItem {
         val mediaItemBuilder = MediaItem.Builder()
             .setUri(toPlayableUri(spec.uri))
@@ -194,6 +344,7 @@ object Media3ExportEngine {
 
         val itemBuilder = EditedMediaItem.Builder(mediaItemBuilder.build())
             .setFrameRate(exportFps)
+            .setRemoveAudio(removeAudio)
             .setEffects(Effects(emptyList(), videoEffects))
 
         if (abs(spec.speed - 1.0f) > 0.01f) {
@@ -610,29 +761,99 @@ object Media3ExportEngine {
         flipH: Boolean = false,
         flipV: Boolean = false
     ): Bitmap {
+        return prepareTransformedStickerOverlayBitmap(
+            sticker = sticker,
+            outWidth = outWidth,
+            outHeight = outHeight,
+            transform = NleTransform(
+                xPct = 0.5f,
+                yPct = 0.5f,
+                scaleX = 1.0f,
+                scaleY = 1.0f,
+                rotationDeg = 0f,
+                opacity = opacity,
+                flipH = flipH,
+                flipV = flipV
+            )
+        )
+    }
+
+    /**
+     * Computes exact sticker placement rectangle in unrotated local space centered at
+     * `(xPct * outWidth, yPct * outHeight)` for 1:1 stage-preview vs Media3-export parity.
+     */
+    fun computeTransformedStickerBounds(
+        stickerWidth: Int,
+        stickerHeight: Int,
+        outWidth: Int,
+        outHeight: Int,
+        transform: NleTransform
+    ): RectF {
+        val safeW = outWidth.coerceAtLeast(2)
+        val safeH = outHeight.coerceAtLeast(2)
+        val (baseW, baseH) = computeFittedSize(stickerWidth, stickerHeight, safeW, safeH)
+        val drawW = baseW * transform.scaleX.coerceIn(0.1f, 5.0f)
+        val drawH = baseH * transform.scaleY.coerceIn(0.1f, 5.0f)
+        val cx = transform.xPct * safeW
+        val cy = transform.yPct * safeH
+        return RectF(cx - drawW / 2f, cy - drawH / 2f, cx + drawW / 2f, cy + drawH / 2f)
+    }
+
+    /**
+     * Builds the exact 2D affine [Matrix] mapping `[0..stickerWidth] x [0..stickerHeight]` onto
+     * `[0..outWidth] x [0..outHeight]` matching Compose `graphicsLayer` transforms 1:1.
+     */
+    fun computeStickerTransformMatrix(
+        stickerWidth: Int,
+        stickerHeight: Int,
+        outWidth: Int,
+        outHeight: Int,
+        transform: NleTransform
+    ): Matrix {
+        val safeSrcW = stickerWidth.coerceAtLeast(1)
+        val safeSrcH = stickerHeight.coerceAtLeast(1)
+        val safeOutW = outWidth.coerceAtLeast(2)
+        val safeOutH = outHeight.coerceAtLeast(2)
+        val (baseW, baseH) = computeFittedSize(safeSrcW, safeSrcH, safeOutW, safeOutH)
+        val cx = transform.xPct * safeOutW
+        val cy = transform.yPct * safeOutH
+        val sx = (baseW.toFloat() / safeSrcW.toFloat()) * transform.scaleX.coerceIn(0.1f, 5.0f) * (if (transform.flipH) -1f else 1f)
+        val sy = (baseH.toFloat() / safeSrcH.toFloat()) * transform.scaleY.coerceIn(0.1f, 5.0f) * (if (transform.flipV) -1f else 1f)
+        return Matrix().apply {
+            postTranslate(-safeSrcW / 2f, -safeSrcH / 2f)
+            postScale(sx, sy)
+            postRotate(transform.rotationDeg)
+            postTranslate(cx, cy)
+        }
+    }
+
+    /**
+     * Renders an arbitrary transformed Drawing Sticker (`xPct, yPct, scaleX, scaleY, rotationDeg,
+     * opacity, flipH, flipV`) onto an `[outWidth]x[outHeight]` ARGB_8888 transparent canvas.
+     */
+    fun prepareTransformedStickerOverlayBitmap(
+        sticker: Bitmap,
+        outWidth: Int,
+        outHeight: Int,
+        transform: NleTransform
+    ): Bitmap {
         val safeW = outWidth.coerceAtLeast(2)
         val safeH = outHeight.coerceAtLeast(2)
         val canvasBmp = Bitmap.createBitmap(safeW, safeH, Bitmap.Config.ARGB_8888)
         canvasBmp.eraseColor(Color.TRANSPARENT)
 
         val canvas = Canvas(canvasBmp)
-        val dstRect = computeStaticStickerPlacement(sticker.width, sticker.height, safeW, safeH)
-
+        val matrix = computeStickerTransformMatrix(
+            stickerWidth = sticker.width,
+            stickerHeight = sticker.height,
+            outWidth = safeW,
+            outHeight = safeH,
+            transform = transform
+        )
         val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-            alpha = (opacity.coerceIn(0f, 1f) * 255).roundToInt().coerceIn(0, 255)
+            alpha = (transform.opacity.coerceIn(0f, 1f) * 255).roundToInt().coerceIn(0, 255)
         }
-
-        canvas.save()
-        if (flipH || flipV) {
-            canvas.scale(
-                if (flipH) -1f else 1f,
-                if (flipV) -1f else 1f,
-                safeW / 2f,
-                safeH / 2f
-            )
-        }
-        canvas.drawBitmap(sticker, null, dstRect, paint)
-        canvas.restore()
+        canvas.drawBitmap(sticker, matrix, paint)
         return canvasBmp
     }
 }

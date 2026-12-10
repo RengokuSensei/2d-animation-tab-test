@@ -111,6 +111,149 @@ data class VideoRotoscopingTrack(
     val pipTransform: VideoPipTransform = VideoPipTransform()
 )
 
+// --- SCHEMA V3 MULTI-TRACK NLE & TRANSFORMED STICKER MODELS ---
+
+enum class VisualClipKind {
+    VIDEO,
+    DRAWING_STICKER,
+    SHAPE,
+    TEXT
+}
+
+data class NleTransform(
+    val xPct: Float = 0.5f,
+    val yPct: Float = 0.5f,
+    val scaleX: Float = 1.0f,
+    val scaleY: Float = 1.0f,
+    val rotationDeg: Float = 0f,
+    val opacity: Float = 1.0f,
+    val flipH: Boolean = false,
+    val flipV: Boolean = false
+)
+
+data class NleVisualClip(
+    val id: String = java.util.UUID.randomUUID().toString(),
+    val kind: VisualClipKind = VisualClipKind.VIDEO,
+    val title: String = "Clip",
+    val timelineStartMs: Long = 0L,
+    val durationMs: Long = 2_000L,
+    val sourceStartMs: Long = 0L,
+    val sourceDurationMs: Long = 0L,
+    val speed: Float = 1.0f,
+    val colorHex: Long = 0xFF6C7BFF,
+    val sourceUri: String? = null,
+    val sourceProjectId: String? = null,
+    val animated: Boolean = false,
+    val frameRate: Int = 24,
+    val transform: NleTransform = NleTransform(),
+    val keyframeTrackId: String? = null
+) {
+    val timelineEndMs: Long get() = timelineStartMs + durationMs.coerceAtLeast(50L)
+}
+
+data class NleVideoTrack(
+    val id: String = java.util.UUID.randomUUID().toString(),
+    val name: String = "V1",
+    val zOrder: Int = 0,
+    val isVisible: Boolean = true,
+    val isLocked: Boolean = false,
+    val blendMode: BlendModeType = BlendModeType.NORMAL,
+    val opacity: Float = 1.0f,
+    val clips: List<NleVisualClip> = emptyList()
+)
+
+object NleSchemaMigration {
+    fun migrateLegacyVideoTrack(
+        legacyTrack: VideoRotoscopingTrack,
+        projectType: ProjectType,
+        totalFrames: Int,
+        fps: Int
+    ): List<NleVideoTrack> {
+        val safeFps = fps.coerceAtLeast(1)
+        val timelineMs = ((totalFrames.coerceAtLeast(1) * 1_000L) / safeFps).coerceAtLeast(500L)
+        val realClips = legacyTrack.clips.filter { it.isCustomVideo && !it.videoUri.isNullOrBlank() }
+        if (realClips.isEmpty()) {
+            return if (projectType == ProjectType.VIDEO) {
+                listOf(NleVideoTrack(id = "track_v1", name = "V1", zOrder = 0))
+            } else {
+                emptyList()
+            }
+        }
+        val converted = realClips.sortedBy { it.startPct }.map { clip ->
+            val startPct = clip.startPct.coerceIn(0f, 100f)
+            val endPct = clip.endPct.coerceIn(startPct + 0.5f, 100f)
+            val startMs = ((startPct / 100f) * timelineMs).toLong().coerceAtLeast(0L)
+            val durMs = (((endPct - startPct) / 100f) * timelineMs).toLong().coerceAtLeast(100L)
+            NleVisualClip(
+                id = clip.id,
+                kind = VisualClipKind.VIDEO,
+                title = clip.title,
+                timelineStartMs = startMs,
+                durationMs = durMs,
+                sourceStartMs = clip.sourceStartMs.coerceAtLeast(0L),
+                sourceDurationMs = clip.sourceDurationMs.coerceAtLeast(durMs),
+                speed = clip.speed.coerceIn(0.25f, 4.0f),
+                colorHex = clip.colorHex,
+                sourceUri = clip.videoUri,
+                transform = NleTransform(opacity = legacyTrack.opacity.coerceIn(0f, 1f))
+            )
+        }
+        return listOf(
+            NleVideoTrack(
+                id = "track_v1",
+                name = "V1",
+                zOrder = 0,
+                isVisible = legacyTrack.pipTransform.isVisible,
+                isLocked = false,
+                blendMode = BlendModeType.NORMAL,
+                opacity = legacyTrack.opacity.coerceIn(0f, 1f),
+                clips = converted
+            )
+        )
+    }
+
+    fun syncLegacyVideoTrackFromNle(
+        tracks: List<NleVideoTrack>,
+        existingLegacy: VideoRotoscopingTrack,
+        totalFrames: Int,
+        fps: Int
+    ): VideoRotoscopingTrack {
+        val safeFps = fps.coerceAtLeast(1)
+        val timelineMs = ((totalFrames.coerceAtLeast(1) * 1_000L) / safeFps).coerceAtLeast(500L).toFloat()
+        val baseTrack = tracks.sortedBy { it.zOrder }.firstOrNull { track ->
+            track.clips.any { it.kind == VisualClipKind.VIDEO && !it.sourceUri.isNullOrBlank() }
+        } ?: tracks.minByOrNull { it.zOrder } ?: return existingLegacy
+
+        val legacyClips = baseTrack.clips
+            .filter { it.kind == VisualClipKind.VIDEO && !it.sourceUri.isNullOrBlank() }
+            .sortedBy { it.timelineStartMs }
+            .map { clip ->
+                val startPct = ((clip.timelineStartMs / timelineMs) * 100f).coerceIn(0f, 99.5f)
+                val endPct = ((clip.timelineEndMs / timelineMs) * 100f).coerceIn(startPct + 0.5f, 100f)
+                A2VideoClip(
+                    id = clip.id,
+                    title = clip.title,
+                    startPct = startPct,
+                    endPct = endPct,
+                    sourceStartMs = clip.sourceStartMs,
+                    sourceDurationMs = clip.sourceDurationMs,
+                    speed = clip.speed,
+                    colorHex = clip.colorHex,
+                    isCustomVideo = true,
+                    videoUri = clip.sourceUri
+                )
+            }
+        return existingLegacy.copy(
+            isEnabled = legacyClips.isNotEmpty() || existingLegacy.isEnabled,
+            opacity = baseTrack.opacity,
+            clips = legacyClips,
+            selectedClipId = legacyClips.firstOrNull { it.id == existingLegacy.selectedClipId }?.id
+                ?: legacyClips.firstOrNull()?.id,
+            pipTransform = existingLegacy.pipTransform.copy(isVisible = baseTrack.isVisible)
+        )
+    }
+}
+
 // --- AUDIO TRACK & WAVEFORM ENGINE ---
 
 data class AudioTrack(
@@ -192,6 +335,7 @@ data class AnimationProject(
     val boneRig: SkeletonRig = SkeletonRig.createDefaultBiped(),
     val boneKeyframes: List<BoneKeyframe> = emptyList(),
     val videoTrack: VideoRotoscopingTrack = VideoRotoscopingTrack(),
+    val videoTracks: List<NleVideoTrack> = emptyList(),
     val audioTrack: AudioTrack = AudioTrack(isEnabled = false, waveformPeaks = emptyList()),
     val pdfTrack: com.example.frameforge.pdf.PdfDocumentTrack = com.example.frameforge.pdf.PdfDocumentTrack(),
     val objectTracks: List<ObjectTransformTrack> = emptyList(),
@@ -204,5 +348,19 @@ data class AnimationProject(
 
     fun resolvedNullableBackgroundColorInt(): Int? {
         return if (backgroundPreset.isTransparent) null else backgroundColorArgb.toInt()
+    }
+
+    fun resolvedVideoTracks(): List<NleVideoTrack> {
+        return videoTracks.ifEmpty {
+            NleSchemaMigration.migrateLegacyVideoTrack(videoTrack, projectType, totalFrames, fps)
+        }
+    }
+
+    fun resolvedTimelineDurationMs(): Long {
+        val frameDurationMs = ((totalFrames.coerceAtLeast(1) * 1_000L) / fps.coerceAtLeast(1)).coerceAtLeast(100L)
+        val trackMaxMs = resolvedVideoTracks()
+            .flatMap { it.clips }
+            .maxOfOrNull { it.timelineEndMs } ?: 0L
+        return maxOf(frameDurationMs, trackMaxMs)
     }
 }

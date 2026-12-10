@@ -535,4 +535,118 @@ class Media3ExportDeviceTest {
         android.util.Log.i("Media3ExportDeviceTest", "1080p parity diffPct=${diffRatio * 100f}")
         assertTrue("1080p Preview-vs-Export parity diff ${diffRatio * 100f}% exceeded 5%", diffRatio < 0.05f)
     }
+
+    @Test
+    fun verifyUi2A1080pPersistedTransformedStickerExport() = runBlocking {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val cacheExports = File(ctx.cacheDir, "frameforge_exports").apply { mkdirs() }
+        val blue1080 = File(ctx.cacheDir, "test_1080_blue.mp4")
+        assertTrue("Missing test_1080_blue.mp4 in ${blue1080.absolutePath}", blue1080.exists())
+
+        val hw = testHardwareProfile()
+        val projectId = "ui2a-device-1080p"
+
+        val redSquare = Bitmap.createBitmap(400, 400, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(Color.RED)
+        }
+        val stickerFile = com.example.frameforge.export.ProjectMediaStore.persistStickerBitmap(
+            context = ctx,
+            projectId = projectId,
+            stickerId = "ui2a_red_sq",
+            bitmap = redSquare
+        )
+        redSquare.recycle()
+        assertNotNull("Sticker PNG must persist", stickerFile)
+
+        val v1Track = com.example.frameforge.model.NleVideoTrack(
+            id = "track_v1",
+            name = "V1",
+            zOrder = 0,
+            clips = listOf(
+                com.example.frameforge.model.NleVisualClip(
+                    id = "v1_blue",
+                    kind = com.example.frameforge.model.VisualClipKind.VIDEO,
+                    title = "blue_1080.mp4",
+                    timelineStartMs = 0L,
+                    durationMs = 3_000L,
+                    sourceStartMs = 0L,
+                    sourceDurationMs = 3_000L,
+                    speed = 1.0f,
+                    sourceUri = blue1080.absolutePath
+                )
+            )
+        )
+        val v2Track = com.example.frameforge.model.NleVideoTrack(
+            id = "track_v2",
+            name = "V2",
+            zOrder = 1,
+            clips = listOf(
+                com.example.frameforge.model.NleVisualClip(
+                    id = "st_red",
+                    kind = com.example.frameforge.model.VisualClipKind.DRAWING_STICKER,
+                    title = "Red Transform Sticker",
+                    timelineStartMs = 1_000L,
+                    durationMs = 1_200L,
+                    sourceUri = stickerFile!!.absolutePath,
+                    sourceProjectId = "draw_demo",
+                    transform = com.example.frameforge.model.NleTransform(
+                        xPct = 0.78f,
+                        yPct = 0.28f,
+                        scaleX = 0.35f,
+                        scaleY = 0.35f,
+                        rotationDeg = 20f,
+                        opacity = 1.0f
+                    )
+                )
+            )
+        )
+        val v3Proj = AnimationProject(
+            id = projectId,
+            schemaVersion = 3,
+            projectType = ProjectType.VIDEO,
+            canvasWidth = 1920,
+            canvasHeight = 1080,
+            fps = 24,
+            totalFrames = 72,
+            videoTracks = listOf(v1Track, v2Track)
+        )
+
+        val outFile = File(cacheExports, "devtest_ui2a_1080p_v3_sticker.mp4")
+        val ok = Media3ExportEngine.exportVideoProject(ctx, v3Proj, outFile, hw)
+        assertTrue("UI-2A 1080p Schema v3 sticker export failed", ok)
+
+        val mmr = MediaMetadataRetriever()
+        try {
+            mmr.setDataSource(outFile.absolutePath)
+            val fBefore = mmr.getFrameAtTime(500_000L, MediaMetadataRetriever.OPTION_CLOSEST)
+            val fDuring = mmr.getFrameAtTime(1_500_000L, MediaMetadataRetriever.OPTION_CLOSEST)
+            val fAfter = mmr.getFrameAtTime(2_600_000L, MediaMetadataRetriever.OPTION_CLOSEST)
+            assertNotNull("Missing frame at 0.5s", fBefore)
+            assertNotNull("Missing frame at 1.5s", fDuring)
+            assertNotNull("Missing frame at 2.6s", fAfter)
+
+            val stX = (1920 * 0.78f).toInt()
+            val stY = (1080 * 0.28f).toInt()
+
+            val pBefore = fBefore!!.getPixel(stX, stY)
+            val pDuringSticker = fDuring!!.getPixel(stX, stY)
+            val pDuringBg = fDuring.getPixel(200, 900)
+            val pAfter = fAfter!!.getPixel(stX, stY)
+
+            assertTrue("Expected BLUE before sticker at 0.5s", Color.blue(pBefore) > 180 && Color.red(pBefore) < 60)
+            assertTrue(
+                "Expected RED transformed sticker at 1.5s ($stX,$stY), got (${Color.red(pDuringSticker)},${Color.green(pDuringSticker)},${Color.blue(pDuringSticker)})",
+                Color.red(pDuringSticker) > 180 && Color.blue(pDuringSticker) < 60
+            )
+            assertTrue("Expected BLUE background outside sticker at 1.5s", Color.blue(pDuringBg) > 180 && Color.red(pDuringBg) < 60)
+            assertTrue("Expected BLUE after sticker window at 2.6s", Color.blue(pAfter) > 180 && Color.red(pAfter) < 60)
+
+            fBefore.recycle()
+            fDuring.recycle()
+            fAfter.recycle()
+        } finally {
+            mmr.release()
+            com.example.frameforge.export.ProjectMediaStore.deleteProjectMedia(ctx, projectId)
+        }
+    }
 }
