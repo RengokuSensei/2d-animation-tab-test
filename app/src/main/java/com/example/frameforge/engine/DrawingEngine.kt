@@ -484,8 +484,10 @@ object DrawingEngine {
         val canvas = Canvas(bmp)
 
         if (backgroundColor != null) {
+            bmp.eraseColor(backgroundColor)
             canvas.drawColor(backgroundColor)
         } else {
+            bmp.eraseColor(Color.TRANSPARENT)
             canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
         }
 

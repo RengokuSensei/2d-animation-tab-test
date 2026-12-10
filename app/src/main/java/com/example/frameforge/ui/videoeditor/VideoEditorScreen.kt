@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -54,11 +55,13 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.example.frameforge.export.SavedProjectSummary
 import com.example.frameforge.media.MultiTrackPreviewController
-import com.example.frameforge.media.PreviewQualityMode
 import com.example.frameforge.model.NleTimelineEngine
 import com.example.frameforge.model.ProjectType
 import com.example.frameforge.motion.MotionKeyframeEngine
 import com.example.frameforge.preflight.HardwareDiagnosticsDialog
+import com.example.frameforge.ui.components.ExportCompletedBanner
+import com.example.frameforge.ui.components.ExportShareHelper
+import com.example.frameforge.ui.components.ExportedArtifact
 import com.example.frameforge.ui.theme.StudioHairlineHorizontal
 import com.example.frameforge.ui.theme.StudioHairlineVertical
 import com.example.frameforge.ui.theme.StudioTheme
@@ -92,7 +95,6 @@ fun VideoEditorScreen(
     var showGrid by remember { mutableStateOf(false) }
     var magneticSnap by remember { mutableStateOf(true) }
     var showTransformBox by remember { mutableStateOf(true) }
-    var qualityMode by remember { mutableStateOf(PreviewQualityMode.FULL) }
     var timelineZoom by remember { mutableFloatStateOf(1.0f) }
     var stageZoom by remember { mutableFloatStateOf(1.0f) }
     var stagePan by remember { mutableStateOf(Offset.Zero) }
@@ -100,6 +102,7 @@ fun VideoEditorScreen(
     var isPlaying by remember { mutableStateOf(false) }
     var isLooping by remember { mutableStateOf(true) }
     var isDiagnosticsOpen by remember { mutableStateOf(false) }
+    var lastExportedArtifact by remember { mutableStateOf<ExportedArtifact?>(null) }
     var drawProjects by remember { mutableStateOf<List<SavedProjectSummary>>(emptyList()) }
 
     val previewController = remember { MultiTrackPreviewController() }
@@ -134,9 +137,8 @@ fun VideoEditorScreen(
         }
     }
 
-    // Sync MultiTrackPreviewController whenever tracks, audio tracks, position, play state, or quality change
-    LaunchedEffect(resolvedTracks, resolvedAudioTracks, timelineMs, isPlaying, qualityMode) {
-        previewController.setQualityMode(qualityMode)
+    // Sync MultiTrackPreviewController whenever tracks, audio tracks, position, or play state change
+    LaunchedEffect(resolvedTracks, resolvedAudioTracks, timelineMs, isPlaying) {
         previewController.syncTimeline(
             context = context,
             tracks = resolvedTracks,
@@ -265,7 +267,21 @@ fun VideoEditorScreen(
                     onOpenExport = {
                         isPlaying = false
                         viewModel.saveCurrentProject()
-                        viewModel.exportMp4 { _ -> }
+                        viewModel.exportMp4 { file ->
+                            if (file != null && file.exists()) {
+                                val artifact = ExportedArtifact(
+                                    file = file,
+                                    mimeType = "video/mp4",
+                                    shareTitle = "Share Video MP4",
+                                    publicHint = "Movies/FrameForge"
+                                )
+                                lastExportedArtifact = artifact
+                                Toast.makeText(context, "Saved to ${file.absolutePath}", Toast.LENGTH_LONG).show()
+                                ExportShareHelper.shareExportedFile(context, file, artifact.mimeType, artifact.shareTitle)
+                            } else {
+                                Toast.makeText(context, "Export failed", Toast.LENGTH_SHORT).show()
+                            }
+                        }
                     }
                 )
                 StudioHairlineHorizontal()
@@ -280,7 +296,6 @@ fun VideoEditorScreen(
                         showGrid = showGrid,
                         magneticSnap = magneticSnap,
                         showTransformBox = showTransformBox,
-                        qualityMode = qualityMode,
                         onSelectTool = { activeLeftTool = it },
                         onToggleGrid = { showGrid = !showGrid },
                         onToggleMagneticSnap = { magneticSnap = !magneticSnap },
@@ -288,10 +303,6 @@ fun VideoEditorScreen(
                         onResetStageFit = {
                             stageZoom = 1.0f
                             stagePan = Offset.Zero
-                        },
-                        onCycleQuality = {
-                            val entries = PreviewQualityMode.entries
-                            qualityMode = entries[(qualityMode.ordinal + 1) % entries.size]
                         }
                     )
                     StudioHairlineVertical()
@@ -407,11 +418,25 @@ fun VideoEditorScreen(
                                     viewModel.splitSelectedOrPlayheadNleClip()
                                 }
                             },
+                            onDuplicateSelected = {
+                                if (selectedAudioClipId != null && selectedClipId == null) {
+                                    viewModel.duplicateAudioClip()
+                                } else {
+                                    viewModel.duplicateNleClip()
+                                }
+                            },
                             onDeleteSelected = {
                                 if (selectedAudioClipId != null && selectedClipId == null) {
                                     viewModel.deleteAudioClip(ripple = false)
                                 } else {
                                     viewModel.deleteNleClip(ripple = false)
+                                }
+                            },
+                            onRippleDeleteSelected = {
+                                if (selectedAudioClipId != null && selectedClipId == null) {
+                                    viewModel.deleteAudioClip(ripple = true)
+                                } else {
+                                    viewModel.deleteNleClip(ripple = true)
                                 }
                             },
                             onToggleLoop = { isLooping = !isLooping },
@@ -460,10 +485,30 @@ fun VideoEditorScreen(
                             onMoveClip = { id, dstTrack, startMs, snap ->
                                 viewModel.moveNleClip(id, dstTrack, startMs, snap)
                             },
+                            onPreviewMoveClip = { id, dstTrack, startMs, snap ->
+                                NleTimelineEngine.previewMoveClip(
+                                    project = project,
+                                    clipId = id,
+                                    targetTrackId = dstTrack,
+                                    requestedStartMs = startMs,
+                                    magneticSnap = snap,
+                                    playheadMs = timelineMs
+                                )
+                            },
                             onTrimAudioIn = { id, newStart -> viewModel.trimAudioClipIn(id, newStart) },
                             onTrimAudioOut = { id, newEnd -> viewModel.trimAudioClipOut(id, newEnd) },
                             onMoveAudioClip = { id, dstTrack, startMs, snap ->
                                 viewModel.moveAudioClip(id, dstTrack, startMs, snap)
+                            },
+                            onPreviewMoveAudioClip = { id, dstTrack, startMs, snap ->
+                                NleTimelineEngine.previewMoveAudioClip(
+                                    project = project,
+                                    clipId = id,
+                                    targetTrackId = dstTrack,
+                                    requestedStartMs = startMs,
+                                    magneticSnap = snap,
+                                    playheadMs = timelineMs
+                                )
                             },
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -510,8 +555,15 @@ fun VideoEditorScreen(
                         onSetAudioTrackPan = { id, p -> viewModel.setAudioTrackPan(id, p) },
                         onDeleteEmptyAudioTrack = { id -> viewModel.deleteEmptyAudioTrack(id) },
                         onSplitClip = { id -> viewModel.splitSelectedOrPlayheadNleClip(id) },
+                        onDuplicateClip = { id -> viewModel.duplicateNleClip(id) },
                         onSetClipSpeed = { id, spd -> viewModel.setNleClipSpeed(id, spd) },
                         onDeleteClip = { id -> viewModel.deleteNleClip(id, ripple = false) },
+                        onRippleDeleteClip = { id -> viewModel.deleteNleClip(id, ripple = true) },
+                        onMoveClipToTrack = { id, dstTrackId ->
+                            val clipStart = NleTimelineEngine.findClip(project, id)?.second?.timelineStartMs ?: timelineMs
+                            viewModel.captureNleHistoryCheckpoint()
+                            viewModel.moveNleClip(id, dstTrackId, clipStart, magneticSnap)
+                        },
                         onBeginTransformEdit = { viewModel.captureNleHistoryCheckpoint() },
                         onUpdateClipTransform = { id, tr -> viewModel.updateNleClipTransform(id, tr) },
                         onSetTrackOpacity = { id, op -> viewModel.setNleTrackOpacity(id, op) },
@@ -520,7 +572,14 @@ fun VideoEditorScreen(
                             viewModel.updateAudioClipParams(id, g, fi, fo, spd)
                         },
                         onSplitAudioClip = { id -> viewModel.splitSelectedAudioClip(id) },
+                        onDuplicateAudioClip = { id -> viewModel.duplicateAudioClip(id) },
                         onDeleteAudioClip = { id -> viewModel.deleteAudioClip(id, ripple = false) },
+                        onRippleDeleteAudioClip = { id -> viewModel.deleteAudioClip(id, ripple = true) },
+                        onMoveAudioClipToTrack = { id, dstTrackId ->
+                            val clipStart = NleTimelineEngine.findAudioClip(project, id)?.second?.timelineStartMs ?: timelineMs
+                            viewModel.captureNleHistoryCheckpoint()
+                            viewModel.moveAudioClip(id, dstTrackId, clipStart, magneticSnap)
+                        },
                         onJumpToTimelineMs = { ms ->
                             isPlaying = false
                             viewModel.setTimelinePositionMs(ms)
@@ -537,6 +596,20 @@ fun VideoEditorScreen(
                         }
                     )
                 }
+            }
+
+            // Export Completed Banner ("Saved to <path>" + Share)
+            if (lastExportedArtifact != null) {
+                ExportCompletedBanner(
+                    artifact = lastExportedArtifact,
+                    onShare = { art ->
+                        ExportShareHelper.shareExportedFile(context, art.file, art.mimeType, art.shareTitle)
+                    },
+                    onDismiss = { lastExportedArtifact = null },
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 60.dp)
+                )
             }
 
             // Status Banner

@@ -47,16 +47,9 @@ enum class ExportFormat(val label: String, val subtitle: String) {
     JPG("JPG", "Photo")
 }
 
-enum class ExportRegion(val label: String) {
-    ARTBOARD("Artboard"),
-    ENTIRE_DRAWING("Entire Drawing"),
-    SCREENSHOT("Screenshot"),
-    SELECTION("Selection")
-}
-
 @Composable
 fun A2ExportModal(
-    onTriggerExport: (ExportFormat, ExportRegion, Boolean, Boolean, Int) -> Unit,
+    onTriggerExport: (ExportFormat, Boolean) -> Unit,
     onClose: () -> Unit,
     hasVideoClip: Boolean = false,
     isPipPreviewActive: Boolean = false,
@@ -67,10 +60,9 @@ fun A2ExportModal(
     modifier: Modifier = Modifier
 ) {
     var format by remember { mutableStateOf(ExportFormat.MP4) }
-    var region by remember { mutableStateOf(ExportRegion.ARTBOARD) }
     var includeBg by remember { mutableStateOf(true) }
-    var includeGrid by remember { mutableStateOf(false) }
-    var exportScale by remember { mutableStateOf(100) }
+    val supportsBgToggle = format == ExportFormat.GIF || format == ExportFormat.PNG || format == ExportFormat.SVG
+    val hasUnderlayAudioRow = format == ExportFormat.MP4 && showUnderlayAudioToggle && hasVideoClip && onIncludeUnderlayAudioChange != null
 
     Box(
         modifier = modifier
@@ -141,83 +133,41 @@ fun A2ExportModal(
                     }
                 }
 
-                // Region Picker
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(text = "Region", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                // Honest backed options only: Include Background (GIF/PNG/SVG) and Underlay Audio (MP4)
+                if (supportsBgToggle || hasUnderlayAudioRow) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(A2Theme.Ink850)
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        ExportRegion.values().forEach { reg ->
-                            val isSel = (region == reg)
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(if (isSel) Color.White else A2Theme.Ink850)
-                                    .clickable { region = reg }
-                                    .padding(vertical = 6.dp),
-                                contentAlignment = Alignment.Center
+                        if (supportsBgToggle) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(
-                                    text = reg.label,
-                                    color = if (isSel) A2Theme.Ink950 else A2Theme.TextSecondary,
-                                    fontSize = 9.sp,
-                                    fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal
+                                Text(text = "Include Background", color = Color.White, fontSize = 11.sp)
+                                Switch(
+                                    checked = includeBg,
+                                    onCheckedChange = { includeBg = it },
+                                    colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = A2Theme.Accent)
                                 )
                             }
                         }
-                    }
-                }
-
-                // Options (Include Background, Include Grid)
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(A2Theme.Ink850)
-                        .padding(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text(text = "Include Background", color = Color.White, fontSize = 11.sp)
-                        Switch(checked = includeBg, onCheckedChange = { includeBg = it }, colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = A2Theme.Accent))
-                    }
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text(text = "Include Precision Grid", color = Color.White, fontSize = 11.sp)
-                        Switch(checked = includeGrid, onCheckedChange = { includeGrid = it }, colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = A2Theme.Accent))
-                    }
-                    if (format == ExportFormat.MP4 && showUnderlayAudioToggle && hasVideoClip && onIncludeUnderlayAudioChange != null) {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text(text = "Include Underlay Audio", color = Color.White, fontSize = 11.sp)
-                            Switch(checked = includeUnderlayAudio, onCheckedChange = onIncludeUnderlayAudioChange, colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = A2Theme.Mint))
-                        }
-                    }
-                }
-
-                // Scale Selector (100%, 200%, 400%)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(text = "Resolution Scale", color = A2Theme.TextSecondary, fontSize = 11.sp)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf(100, 200, 400).forEach { sc ->
-                            val isSel = (exportScale == sc)
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(if (isSel) A2Theme.Amber else A2Theme.Ink850)
-                                    .clickable { exportScale = sc }
-                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                        if (hasUnderlayAudioRow) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(
-                                    text = "$sc%",
-                                    color = if (isSel) A2Theme.Ink950 else A2Theme.TextSecondary,
-                                    fontSize = 10.sp,
-                                    fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal,
-                                    fontFamily = FontFamily.Monospace
+                                Text(text = "Include Underlay Audio", color = Color.White, fontSize = 11.sp)
+                                Switch(
+                                    checked = includeUnderlayAudio,
+                                    onCheckedChange = onIncludeUnderlayAudioChange!!,
+                                    colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = A2Theme.Mint)
                                 )
                             }
                         }
@@ -259,7 +209,7 @@ fun A2ExportModal(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
                         .background(Color(0xFF2563EB))
-                        .clickable { onTriggerExport(format, region, includeBg, includeGrid, exportScale) }
+                        .clickable { onTriggerExport(format, if (supportsBgToggle) includeBg else true) }
                         .padding(vertical = 10.dp),
                     contentAlignment = Alignment.Center
                 ) {

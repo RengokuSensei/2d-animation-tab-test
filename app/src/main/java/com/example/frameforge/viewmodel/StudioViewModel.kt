@@ -799,8 +799,12 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         val clamped = holdDuration.coerceIn(1, 24)
         pushHistory()
         _project.update { p ->
-            val updated = p.cels.map {
-                if (it.frameIndex == frameIndex) it.copy(holdDuration = clamped) else it
+            val hasCelAtFrame = p.cels.any { it.frameIndex == frameIndex }
+            val updated = if (hasCelAtFrame) {
+                p.cels.map { if (it.frameIndex == frameIndex) it.copy(holdDuration = clamped) else it }
+            } else {
+                val targetLayerId = _activeLayerId.value.ifBlank { p.layers.firstOrNull()?.id ?: "layer_sketch" }
+                p.cels + DrawingCel(frameIndex = frameIndex, layerId = targetLayerId, holdDuration = clamped)
             }
             p.copy(cels = updated, updatedAt = System.currentTimeMillis())
         }
@@ -1291,7 +1295,11 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun exportImage(format: com.example.frameforge.ui.a2.ExportFormat, onComplete: (File?) -> Unit) {
+    fun exportImage(
+        format: com.example.frameforge.ui.a2.ExportFormat,
+        includeBackground: Boolean = true,
+        onComplete: (File?) -> Unit
+    ) {
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 val p = _project.value
@@ -1302,7 +1310,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     layers = p.layers,
                     cels = p.cels,
                     backgroundColor = if (format == com.example.frameforge.ui.a2.ExportFormat.PNG) {
-                        p.resolvedNullableBackgroundColorInt()
+                        if (includeBackground) p.resolvedNullableBackgroundColorInt() else null
                     } else {
                         p.resolvedBackgroundColorInt()
                     },
@@ -3186,6 +3194,18 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         showStatus(if (ripple) "Ripple deleted clip" else "Deleted clip")
     }
 
+    fun duplicateNleClip(clipId: String? = null) {
+        val target = clipId ?: _selectedNleClipId.value ?: return
+        pushHistory()
+        val (updated, dupId) = NleTimelineEngine.duplicateClip(_project.value, target)
+        if (dupId != null) {
+            _project.value = updated
+            _selectedNleClipId.value = dupId
+            _selectedAudioClipId.value = null
+            showStatus("Duplicated clip")
+        }
+    }
+
     fun setNleClipSpeed(clipId: String, speed: Float) {
         pushHistory()
         _project.value = NleTimelineEngine.setClipSpeed(_project.value, clipId, speed)
@@ -3399,6 +3419,18 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             _selectedAudioClipId.value = _project.value.resolvedAudioTracks().flatMap { it.clips }.firstOrNull()?.id
         }
         showStatus(if (ripple) "Ripple deleted audio" else "Deleted audio clip")
+    }
+
+    fun duplicateAudioClip(clipId: String? = null) {
+        val target = clipId ?: _selectedAudioClipId.value ?: return
+        pushHistory()
+        val (updated, dupId) = NleTimelineEngine.duplicateAudioClip(_project.value, target)
+        if (dupId != null) {
+            _project.value = updated
+            _selectedAudioClipId.value = dupId
+            _selectedNleClipId.value = null
+            showStatus("Duplicated audio clip")
+        }
     }
 
     fun updateAudioClipParams(

@@ -6,6 +6,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -59,7 +61,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.frameforge.export.SavedProjectSummary
-import com.example.frameforge.media.PreviewQualityMode
 import com.example.frameforge.model.AnimationProject
 import com.example.frameforge.model.MotionEasingPreset
 import com.example.frameforge.model.NleAudioClip
@@ -217,13 +218,11 @@ fun VideoEditorLeftRail(
     showGrid: Boolean,
     magneticSnap: Boolean,
     showTransformBox: Boolean,
-    qualityMode: PreviewQualityMode,
     onSelectTool: (VideoLeftTool) -> Unit,
     onToggleGrid: () -> Unit,
     onToggleMagneticSnap: () -> Unit,
     onToggleTransformBox: () -> Unit,
-    onResetStageFit: () -> Unit,
-    onCycleQuality: () -> Unit
+    onResetStageFit: () -> Unit
 ) {
     Column(
         modifier = Modifier
@@ -232,7 +231,7 @@ fun VideoEditorLeftRail(
             .background(StudioTheme.SidebarSurface)
             .padding(vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.SpaceBetween
+        verticalArrangement = Arrangement.Top
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -280,30 +279,6 @@ fun VideoEditorLeftRail(
                 activeColor = StudioTheme.VideoIndigo,
                 onClick = onResetStageFit
             )
-        }
-
-        // Bottom Quality Pill
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .width(44.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(StudioTheme.PanelElevated)
-                    .border(1.dp, StudioTheme.HairlineBright, RoundedCornerShape(8.dp))
-                    .clickable(onClick = onCycleQuality)
-                    .padding(vertical = 6.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = qualityMode.label,
-                    color = StudioTheme.TextPrimary,
-                    fontSize = 9.5.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
         }
     }
 }
@@ -367,15 +342,21 @@ fun VideoEditorRightSide(
     onSetAudioTrackPan: (String, Float) -> Unit,
     onDeleteEmptyAudioTrack: (String) -> Unit,
     onSplitClip: (String) -> Unit,
+    onDuplicateClip: (String) -> Unit = {},
     onSetClipSpeed: (String, Float) -> Unit,
     onDeleteClip: (String) -> Unit,
+    onRippleDeleteClip: (String) -> Unit = {},
+    onMoveClipToTrack: (String, String) -> Unit = { _, _ -> },
     onBeginTransformEdit: () -> Unit,
     onUpdateClipTransform: (String, NleTransform) -> Unit,
     onSetTrackOpacity: (String, Float) -> Unit,
     onBeginAudioEdit: () -> Unit,
     onUpdateAudioClipParams: (String, Float?, Long?, Long?, Float?) -> Unit,
     onSplitAudioClip: (String) -> Unit,
+    onDuplicateAudioClip: (String) -> Unit = {},
     onDeleteAudioClip: (String) -> Unit,
+    onRippleDeleteAudioClip: (String) -> Unit = {},
+    onMoveAudioClipToTrack: (String, String) -> Unit = { _, _ -> },
     onJumpToTimelineMs: (Long) -> Unit = {},
     onToggleKeyframeAtPlayhead: (String) -> Unit = {},
     onClearAllKeyframes: (String) -> Unit = {},
@@ -430,7 +411,9 @@ fun VideoEditorRightSide(
                             onImportVideo = onImportVideo,
                             onSelectAndJump = onSelectAndJumpToClip,
                             onSplitClip = onSplitClip,
-                            onDeleteClip = onDeleteClip
+                            onDuplicateClip = onDuplicateClip,
+                            onDeleteClip = onDeleteClip,
+                            onRippleDeleteClip = onRippleDeleteClip
                         )
                         VideoDrawerTab.AUDIO -> AudioDrawerContent(
                             project = project,
@@ -451,7 +434,10 @@ fun VideoEditorRightSide(
                             onBeginAudioEdit = onBeginAudioEdit,
                             onUpdateAudioClipParams = onUpdateAudioClipParams,
                             onSplitAudioClip = onSplitAudioClip,
-                            onDeleteAudioClip = onDeleteAudioClip
+                            onDuplicateAudioClip = onDuplicateAudioClip,
+                            onDeleteAudioClip = onDeleteAudioClip,
+                            onRippleDeleteAudioClip = onRippleDeleteAudioClip,
+                            onMoveAudioClipToTrack = onMoveAudioClipToTrack
                         )
                         VideoDrawerTab.STICKER -> StickerDrawerContent(
                             drawProjects = drawProjects,
@@ -459,6 +445,7 @@ fun VideoEditorRightSide(
                             onImportImageSticker = onImportImageSticker
                         )
                         VideoDrawerTab.INSPECT -> InspectorDrawerContent(
+                            project = project,
                             timelineMs = timelineMs,
                             selectedTrack = selectedTrack,
                             selectedClip = selectedClip,
@@ -468,11 +455,17 @@ fun VideoEditorRightSide(
                             onBeginTransform = onBeginTransformEdit,
                             onUpdateTransform = onUpdateClipTransform,
                             onSetTrackOpacity = onSetTrackOpacity,
+                            onDuplicateClip = onDuplicateClip,
                             onDeleteClip = onDeleteClip,
+                            onRippleDeleteClip = onRippleDeleteClip,
+                            onMoveClipToTrack = onMoveClipToTrack,
                             onBeginAudioEdit = onBeginAudioEdit,
                             onUpdateAudioClipParams = onUpdateAudioClipParams,
                             onSplitAudioClip = onSplitAudioClip,
+                            onDuplicateAudioClip = onDuplicateAudioClip,
                             onDeleteAudioClip = onDeleteAudioClip,
+                            onRippleDeleteAudioClip = onRippleDeleteAudioClip,
+                            onMoveAudioClipToTrack = onMoveAudioClipToTrack,
                             onJumpToTimelineMs = onJumpToTimelineMs,
                             onToggleKeyframeAtPlayhead = onToggleKeyframeAtPlayhead,
                             onClearAllKeyframes = onClearAllKeyframes,
@@ -534,7 +527,9 @@ private fun MediaDrawerContent(
     onImportVideo: () -> Unit,
     onSelectAndJump: (NleVisualClip) -> Unit,
     onSplitClip: (String) -> Unit,
-    onDeleteClip: (String) -> Unit
+    onDuplicateClip: (String) -> Unit,
+    onDeleteClip: (String) -> Unit,
+    onRippleDeleteClip: (String) -> Unit
 ) {
     Button(
         onClick = onImportVideo,
@@ -596,9 +591,11 @@ private fun MediaDrawerContent(
                     )
                 }
                 if (isSel) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         SmallActionPill("Split", StudioTheme.VideoIndigo) { onSplitClip(clip.id) }
+                        SmallActionPill("Dup", StudioTheme.AudioCyan) { onDuplicateClip(clip.id) }
                         SmallActionPill("Delete", StudioTheme.ErrorRed) { onDeleteClip(clip.id) }
+                        SmallActionPill("Ripple", StudioTheme.WarnAmber) { onRippleDeleteClip(clip.id) }
                     }
                 }
             }
@@ -685,7 +682,10 @@ private fun AudioDrawerContent(
     onBeginAudioEdit: () -> Unit,
     onUpdateAudioClipParams: (String, Float?, Long?, Long?, Float?) -> Unit,
     onSplitAudioClip: (String) -> Unit,
-    onDeleteAudioClip: (String) -> Unit
+    onDuplicateAudioClip: (String) -> Unit,
+    onDeleteAudioClip: (String) -> Unit,
+    onRippleDeleteAudioClip: (String) -> Unit,
+    onMoveAudioClipToTrack: (String, String) -> Unit
 ) {
     Button(
         onClick = onImportAudio,
@@ -764,12 +764,16 @@ private fun AudioDrawerContent(
     if (selectedAudioClip != null) {
         StudioHairlineHorizontal()
         AudioClipInspectorBlock(
+            audioTracks = project.resolvedAudioTracks(),
             track = selectedAudioTrack,
             clip = selectedAudioClip,
             onBeginAudioEdit = onBeginAudioEdit,
             onUpdateAudioClipParams = onUpdateAudioClipParams,
             onSplitAudioClip = onSplitAudioClip,
-            onDeleteAudioClip = onDeleteAudioClip
+            onDuplicateAudioClip = onDuplicateAudioClip,
+            onDeleteAudioClip = onDeleteAudioClip,
+            onRippleDeleteAudioClip = onRippleDeleteAudioClip,
+            onMoveAudioClipToTrack = onMoveAudioClipToTrack
         )
     }
 
@@ -881,12 +885,16 @@ private fun AudioDrawerContent(
 
 @Composable
 private fun AudioClipInspectorBlock(
+    audioTracks: List<NleAudioTrack>,
     track: NleAudioTrack?,
     clip: NleAudioClip,
     onBeginAudioEdit: () -> Unit,
     onUpdateAudioClipParams: (String, Float?, Long?, Long?, Float?) -> Unit,
     onSplitAudioClip: (String) -> Unit,
-    onDeleteAudioClip: (String) -> Unit
+    onDuplicateAudioClip: (String) -> Unit,
+    onDeleteAudioClip: (String) -> Unit,
+    onRippleDeleteAudioClip: (String) -> Unit,
+    onMoveAudioClipToTrack: (String, String) -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
@@ -900,6 +908,13 @@ private fun AudioClipInspectorBlock(
             color = StudioTheme.TextSecondary,
             fontSize = 10.sp,
             fontFamily = FontFamily.Monospace
+        )
+        TrackTransferChipRow(
+            title = "Move to Track",
+            tracks = audioTracks.map { Triple(it.id, it.name, false) },
+            currentTrackId = track?.id,
+            accentColor = StudioTheme.AudioCyan,
+            onSelectTrack = { dstId -> onMoveAudioClipToTrack(clip.id, dstId) }
         )
         InspectorSliderRow("Clip Gain", "${(clip.gain * 100).roundToInt()}%", clip.gain, 0f..2f) { v ->
             onBeginAudioEdit()
@@ -915,12 +930,20 @@ private fun AudioClipInspectorBlock(
         InspectorSliderRow("Speed", "%.2fx".format(clip.speed), clip.speed, 0.5f..2.0f) { s ->
             onUpdateAudioClipParams(clip.id, null, null, null, s)
         }
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            SmallActionPill("Split Audio", StudioTheme.AudioCyan, Modifier.weight(1f)) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            SmallActionPill("Split", StudioTheme.AudioCyan, Modifier.weight(1f)) {
                 onSplitAudioClip(clip.id)
             }
-            SmallActionPill("Delete Audio", StudioTheme.ErrorRed, Modifier.weight(1f)) {
+            SmallActionPill("Duplicate", StudioTheme.VideoIndigo, Modifier.weight(1f)) {
+                onDuplicateAudioClip(clip.id)
+            }
+        }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            SmallActionPill("Delete", StudioTheme.ErrorRed, Modifier.weight(1f)) {
                 onDeleteAudioClip(clip.id)
+            }
+            SmallActionPill("Ripple Del", StudioTheme.WarnAmber, Modifier.weight(1f)) {
+                onRippleDeleteAudioClip(clip.id)
             }
         }
     }
@@ -928,6 +951,7 @@ private fun AudioClipInspectorBlock(
 
 @Composable
 private fun InspectorDrawerContent(
+    project: AnimationProject,
     timelineMs: Long = 0L,
     selectedTrack: NleVideoTrack?,
     selectedClip: NleVisualClip?,
@@ -937,11 +961,17 @@ private fun InspectorDrawerContent(
     onBeginTransform: () -> Unit,
     onUpdateTransform: (String, NleTransform) -> Unit,
     onSetTrackOpacity: (String, Float) -> Unit,
+    onDuplicateClip: (String) -> Unit,
     onDeleteClip: (String) -> Unit,
+    onRippleDeleteClip: (String) -> Unit,
+    onMoveClipToTrack: (String, String) -> Unit,
     onBeginAudioEdit: () -> Unit,
     onUpdateAudioClipParams: (String, Float?, Long?, Long?, Float?) -> Unit,
     onSplitAudioClip: (String) -> Unit,
+    onDuplicateAudioClip: (String) -> Unit,
     onDeleteAudioClip: (String) -> Unit,
+    onRippleDeleteAudioClip: (String) -> Unit,
+    onMoveAudioClipToTrack: (String, String) -> Unit,
     onJumpToTimelineMs: (Long) -> Unit = {},
     onToggleKeyframeAtPlayhead: (String) -> Unit = {},
     onClearAllKeyframes: (String) -> Unit = {},
@@ -949,12 +979,16 @@ private fun InspectorDrawerContent(
 ) {
     if (selectedClip == null && selectedAudioClip != null) {
         AudioClipInspectorBlock(
+            audioTracks = project.resolvedAudioTracks(),
             track = selectedAudioTrack,
             clip = selectedAudioClip,
             onBeginAudioEdit = onBeginAudioEdit,
             onUpdateAudioClipParams = onUpdateAudioClipParams,
             onSplitAudioClip = onSplitAudioClip,
-            onDeleteAudioClip = onDeleteAudioClip
+            onDuplicateAudioClip = onDuplicateAudioClip,
+            onDeleteAudioClip = onDeleteAudioClip,
+            onRippleDeleteAudioClip = onRippleDeleteAudioClip,
+            onMoveAudioClipToTrack = onMoveAudioClipToTrack
         )
         return
     }
@@ -973,6 +1007,14 @@ private fun InspectorDrawerContent(
         color = StudioTheme.TextSecondary,
         fontSize = 10.sp,
         fontFamily = FontFamily.Monospace
+    )
+    val videoTracks = project.resolvedVideoTracks().sortedByDescending { it.zOrder }
+    TrackTransferChipRow(
+        title = "Move to Track",
+        tracks = videoTracks.map { Triple(it.id, it.name, it.isLocked) },
+        currentTrackId = selectedTrack?.id,
+        accentColor = StudioTheme.CoralAccent,
+        onSelectTrack = { dstId -> onMoveClipToTrack(selectedClip.id, dstId) }
     )
 
     if (selectedClip.kind == VisualClipKind.VIDEO) {
@@ -1057,10 +1099,10 @@ private fun InspectorDrawerContent(
 
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         SmallActionPill(
-            text = "Reset Transform",
+            text = "Reset",
             color = StudioTheme.VideoIndigo,
             modifier = Modifier.weight(1f)
         ) {
@@ -1068,11 +1110,30 @@ private fun InspectorDrawerContent(
             onUpdateTransform(selectedClip.id, NleTransform())
         }
         SmallActionPill(
-            text = "Delete Clip",
+            text = "Duplicate",
+            color = StudioTheme.AudioCyan,
+            modifier = Modifier.weight(1f)
+        ) {
+            onDuplicateClip(selectedClip.id)
+        }
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        SmallActionPill(
+            text = "Delete",
             color = StudioTheme.ErrorRed,
             modifier = Modifier.weight(1f)
         ) {
             onDeleteClip(selectedClip.id)
+        }
+        SmallActionPill(
+            text = "Ripple Del",
+            color = StudioTheme.WarnAmber,
+            modifier = Modifier.weight(1f)
+        ) {
+            onRippleDeleteClip(selectedClip.id)
         }
     }
 
@@ -1108,6 +1169,59 @@ private fun InspectorSliderRow(
             ),
             modifier = Modifier.height(26.dp)
         )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TrackTransferChipRow(
+    title: String,
+    tracks: List<Triple<String, String, Boolean>>,
+    currentTrackId: String?,
+    accentColor: Color,
+    onSelectTrack: (String) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Text(title, color = StudioTheme.TextSecondary, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            tracks.forEach { (id, name, locked) ->
+                val isCurrent = id == currentTrackId
+                val enabled = !locked && !isCurrent
+                val bg = when {
+                    isCurrent -> accentColor.copy(alpha = 0.28f)
+                    locked -> StudioTheme.SidebarSurface.copy(alpha = 0.55f)
+                    else -> StudioTheme.PanelElevated
+                }
+                val borderCol = when {
+                    isCurrent -> accentColor
+                    locked -> StudioTheme.Hairline
+                    else -> StudioTheme.HairlineBright
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(bg)
+                        .border(1.dp, borderCol, RoundedCornerShape(7.dp))
+                        .clickable(enabled = enabled) { onSelectTrack(id) }
+                        .padding(horizontal = 9.dp, vertical = 5.dp)
+                ) {
+                    Text(
+                        text = if (locked) "$name 🔒" else name,
+                        color = when {
+                            isCurrent -> accentColor
+                            locked -> StudioTheme.TextMuted
+                            else -> StudioTheme.TextPrimary
+                        },
+                        fontSize = 10.sp,
+                        fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.SemiBold
+                    )
+                }
+            }
+        }
     }
 }
 

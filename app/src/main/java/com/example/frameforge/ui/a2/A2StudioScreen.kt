@@ -875,7 +875,7 @@ fun A2StudioScreen(
                 showUnderlayAudioToggle = !effectiveVideoMode,
                 includeUnderlayAudio = includeUnderlayAudio,
                 onIncludeUnderlayAudioChange = { includeUnderlayAudio = it },
-                onTriggerExport = { format, region, incBg, incGrid, scale ->
+                onTriggerExport = { format, incBg ->
                     isExportModalOpen = false
                     when (format) {
                         ExportFormat.MP4 -> {
@@ -889,7 +889,7 @@ fun A2StudioScreen(
                             ) { file ->
                                 isExportingMp4 = false
                                 if (file != null && file.exists()) {
-                                    Toast.makeText(context, "Exported MP4: ${file.name}", Toast.LENGTH_LONG).show()
+                                    Toast.makeText(context, "Saved to ${file.absolutePath}", Toast.LENGTH_LONG).show()
                                     shareExportedFile(file, "video/mp4", "Share MP4 Animation")
                                 } else {
                                     Toast.makeText(context, "Export failed", Toast.LENGTH_SHORT).show()
@@ -901,7 +901,7 @@ fun A2StudioScreen(
                             viewModel.exportGif(withBackground = incBg) { file ->
                                 isExportingMp4 = false
                                 if (file != null && file.exists()) {
-                                    Toast.makeText(context, "Exported GIF: ${file.name}", Toast.LENGTH_LONG).show()
+                                    Toast.makeText(context, "Saved to ${file.absolutePath}", Toast.LENGTH_LONG).show()
                                     shareExportedFile(file, "image/gif", "Share Animated GIF")
                                 } else {
                                     Toast.makeText(context, "GIF Export failed", Toast.LENGTH_SHORT).show()
@@ -909,9 +909,9 @@ fun A2StudioScreen(
                             }
                         }
                         ExportFormat.PNG -> {
-                            viewModel.exportImage(ExportFormat.PNG) { file ->
+                            viewModel.exportImage(ExportFormat.PNG, includeBackground = incBg) { file ->
                                 if (file != null && file.exists()) {
-                                    Toast.makeText(context, "Exported PNG: ${file.name}", Toast.LENGTH_LONG).show()
+                                    Toast.makeText(context, "Saved to ${file.absolutePath}", Toast.LENGTH_LONG).show()
                                     shareExportedFile(file, "image/png", "Share Frame PNG")
                                 } else {
                                     Toast.makeText(context, "PNG Export failed", Toast.LENGTH_SHORT).show()
@@ -921,7 +921,7 @@ fun A2StudioScreen(
                         ExportFormat.SVG -> {
                             viewModel.exportSvg(includeBackground = incBg) { file ->
                                 if (file != null && file.exists()) {
-                                    Toast.makeText(context, "Exported SVG: ${file.name}", Toast.LENGTH_LONG).show()
+                                    Toast.makeText(context, "Saved to ${file.absolutePath}", Toast.LENGTH_LONG).show()
                                     shareExportedFile(file, "image/svg+xml", "Share Vector SVG")
                                 } else {
                                     Toast.makeText(context, "SVG Export failed", Toast.LENGTH_SHORT).show()
@@ -929,9 +929,9 @@ fun A2StudioScreen(
                             }
                         }
                         ExportFormat.JPG -> {
-                            viewModel.exportImage(ExportFormat.JPG) { file ->
+                            viewModel.exportImage(ExportFormat.JPG, includeBackground = true) { file ->
                                 if (file != null && file.exists()) {
-                                    Toast.makeText(context, "Exported JPG: ${file.name}", Toast.LENGTH_LONG).show()
+                                    Toast.makeText(context, "Saved to ${file.absolutePath}", Toast.LENGTH_LONG).show()
                                     shareExportedFile(file, "image/jpeg", "Share Frame JPG")
                                 } else {
                                     Toast.makeText(context, "JPG Export failed", Toast.LENGTH_SHORT).show()

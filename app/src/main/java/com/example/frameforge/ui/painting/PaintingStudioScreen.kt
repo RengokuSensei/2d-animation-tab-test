@@ -1,6 +1,5 @@
 package com.example.frameforge.ui.painting
 
-import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
@@ -52,7 +51,6 @@ import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Redo
 import androidx.compose.material.icons.filled.Save
-import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.Undo
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -79,8 +77,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.FileProvider
-import com.example.frameforge.log.AppLogger
 import com.example.frameforge.model.ToolType
 import com.example.frameforge.ui.a2.A2ExportModal
 import com.example.frameforge.ui.a2.CanvasPaperPreset
@@ -88,8 +84,10 @@ import com.example.frameforge.ui.a2.ExportFormat
 import com.example.frameforge.ui.a2.FingerTouchMode
 import com.example.frameforge.ui.a2.GridType
 import com.example.frameforge.ui.a2.GuideType
+import com.example.frameforge.ui.components.ExportCompletedBanner
+import com.example.frameforge.ui.components.ExportShareHelper
+import com.example.frameforge.ui.components.ExportedArtifact
 import com.example.frameforge.ui.components.StudioColorDiscPanel
-import com.example.frameforge.ui.popovers.GalleryDialog
 import com.example.frameforge.ui.popovers.PdfImportDialog
 import com.example.frameforge.ui.theme.StudioTheme
 import com.example.frameforge.viewmodel.StudioViewModel
@@ -99,7 +97,6 @@ private enum class PaintBarTool(val label: String, val tool: ToolType) {
     BRUSH("Brush", ToolType.PEN),
     ERASER("Eraser", ToolType.ERASER),
     FILL("Fill", ToolType.FILL),
-    SMUDGE("Smudge", ToolType.SMUDGE),
     HIGHLIGHT("Marker", ToolType.HIGHLIGHTER),
     EYEDROPPER("Pick", ToolType.EYEDROPPER)
 }
@@ -167,7 +164,7 @@ fun PaintingStudioScreen(
     var isTimelineExpanded by remember { mutableStateOf(true) }
     var isExportModalOpen by remember { mutableStateOf(false) }
     var isExporting by remember { mutableStateOf(false) }
-    var isGalleryOpen by remember { mutableStateOf(false) }
+    var lastExportedArtifact by remember { mutableStateOf<ExportedArtifact?>(null) }
     var previousBrushTool by remember { mutableStateOf(ToolType.PEN) }
     var previousColor by remember { mutableStateOf(brushColor) }
 
@@ -230,17 +227,19 @@ fun PaintingStudioScreen(
         }
     }
 
-    fun shareExportedFile(file: File, mimeType: String, title: String) {
-        try {
-            val contentUri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-            val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                type = mimeType
-                putExtra(Intent.EXTRA_STREAM, contentUri)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
-            context.startActivity(Intent.createChooser(shareIntent, title))
-        } catch (e: Exception) {
-            AppLogger.e("PAINT_SHARE_ERR", "Share failed for $title", e)
+    fun onExportCompleted(file: File?, mimeType: String, shareTitle: String, publicHint: String?) {
+        if (file != null && file.exists()) {
+            val artifact = ExportedArtifact(
+                file = file,
+                mimeType = mimeType,
+                shareTitle = shareTitle,
+                publicHint = publicHint
+            )
+            lastExportedArtifact = artifact
+            Toast.makeText(context, "Saved to ${file.absolutePath}", Toast.LENGTH_LONG).show()
+            ExportShareHelper.shareExportedFile(context, file, mimeType, shareTitle)
+        } else {
+            Toast.makeText(context, "Export failed", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -254,11 +253,10 @@ fun PaintingStudioScreen(
         viewModel.setTool(tool)
     }
 
-    BackHandler(enabled = isZenMode || isExportModalOpen || isGalleryOpen || isColorDiscOpen || isBrushStudioOpen || isFillTuningOpen || isRightDrawerOpen) {
+    BackHandler(enabled = isZenMode || isExportModalOpen || isColorDiscOpen || isBrushStudioOpen || isFillTuningOpen || isRightDrawerOpen) {
         when {
             isZenMode -> isZenMode = false
             isExportModalOpen -> isExportModalOpen = false
-            isGalleryOpen -> isGalleryOpen = false
             isColorDiscOpen -> isColorDiscOpen = false
             isBrushStudioOpen -> isBrushStudioOpen = false
             isFillTuningOpen -> isFillTuningOpen = false
@@ -391,7 +389,6 @@ fun PaintingStudioScreen(
                                 currentTool != ToolType.ERASER &&
                                     currentTool != ToolType.SOFT_ERASER &&
                                     currentTool != ToolType.FILL &&
-                                    currentTool != ToolType.SMUDGE &&
                                     currentTool != ToolType.HIGHLIGHTER &&
                                     currentTool != ToolType.EYEDROPPER
                             } else {
@@ -402,7 +399,6 @@ fun PaintingStudioScreen(
                                 PaintBarTool.BRUSH -> Icons.Default.Brush
                                 PaintBarTool.ERASER -> Icons.Default.AutoAwesome
                                 PaintBarTool.FILL -> Icons.Default.FormatColorFill
-                                PaintBarTool.SMUDGE -> Icons.Default.TouchApp
                                 PaintBarTool.HIGHLIGHT -> Icons.Default.Gesture
                                 PaintBarTool.EYEDROPPER -> Icons.Default.Colorize
                             }
@@ -750,6 +746,21 @@ fun PaintingStudioScreen(
             }
         }
 
+        // EXPORT COMPLETE SNACKBAR + SHARE
+        if (lastExportedArtifact != null) {
+            ExportCompletedBanner(
+                artifact = lastExportedArtifact,
+                onShare = { art ->
+                    ExportShareHelper.shareExportedFile(context, art.file, art.mimeType, art.shareTitle)
+                },
+                onDismiss = { lastExportedArtifact = null },
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = 64.dp)
+            )
+        }
+
         // EXPORT MODAL (reuses real ExportRouter + Media3 + Mp4Encoder + GifEncoder + PNG/SVG/JPG)
         if (isExportModalOpen) {
             A2ExportModal(
@@ -758,7 +769,7 @@ fun PaintingStudioScreen(
                 showUnderlayAudioToggle = project.videoTrack.clips.any { it.isCustomVideo },
                 includeUnderlayAudio = includeUnderlayAudio,
                 onIncludeUnderlayAudioChange = { includeUnderlayAudio = it },
-                onTriggerExport = { format, _, incBg, _, _ ->
+                onTriggerExport = { format, incBg ->
                     isExportModalOpen = false
                     when (format) {
                         ExportFormat.MP4 -> {
@@ -771,39 +782,29 @@ fun PaintingStudioScreen(
                                 includeUnderlayAudio = includeUnderlayAudio
                             ) { file ->
                                 isExporting = false
-                                if (file != null && file.exists()) {
-                                    shareExportedFile(file, "video/mp4", "Share Animation MP4")
-                                }
+                                onExportCompleted(file, "video/mp4", "Share Animation MP4", "Movies/FrameForge")
                             }
                         }
                         ExportFormat.GIF -> {
                             isExporting = true
                             viewModel.exportGif(withBackground = incBg) { file ->
                                 isExporting = false
-                                if (file != null && file.exists()) {
-                                    shareExportedFile(file, "image/gif", "Share Animation GIF")
-                                }
+                                onExportCompleted(file, "image/gif", "Share Animation GIF", null)
                             }
                         }
                         ExportFormat.PNG -> {
-                            viewModel.exportImage(ExportFormat.PNG) { file ->
-                                if (file != null && file.exists()) {
-                                    shareExportedFile(file, "image/png", "Share Frame PNG")
-                                }
+                            viewModel.exportImage(ExportFormat.PNG, includeBackground = incBg) { file ->
+                                onExportCompleted(file, "image/png", "Share Frame PNG", "Pictures/FrameForge")
                             }
                         }
                         ExportFormat.SVG -> {
                             viewModel.exportSvg(includeBackground = incBg) { file ->
-                                if (file != null && file.exists()) {
-                                    shareExportedFile(file, "image/svg+xml", "Share Vector SVG")
-                                }
+                                onExportCompleted(file, "image/svg+xml", "Share Vector SVG", null)
                             }
                         }
                         ExportFormat.JPG -> {
-                            viewModel.exportImage(ExportFormat.JPG) { file ->
-                                if (file != null && file.exists()) {
-                                    shareExportedFile(file, "image/jpeg", "Share Frame JPG")
-                                }
+                            viewModel.exportImage(ExportFormat.JPG, includeBackground = true) { file ->
+                                onExportCompleted(file, "image/jpeg", "Share Frame JPG", "Pictures/FrameForge")
                             }
                         }
                     }
@@ -820,20 +821,6 @@ fun PaintingStudioScreen(
                 onDismiss = { viewModel.closePdfImportDialog() },
                 onLoadSamplePdf = { viewModel.loadSamplePdfDocument() },
                 onConfirmImport = { file, cfg -> viewModel.commitPdfImport(file, cfg) }
-            )
-        }
-
-        // PROJECTS GALLERY MODAL
-        if (isGalleryOpen) {
-            GalleryDialog(
-                savedProjects = savedProjects,
-                onLoadProject = { viewModel.loadProject(it) },
-                onNewProject = { _ ->
-                    viewModel.createNewProject("Studio Sequence", 1920, 1080, 12)
-                    isGalleryOpen = false
-                },
-                onSaveCurrentProject = { viewModel.saveCurrentProject() },
-                onClose = { isGalleryOpen = false }
             )
         }
 

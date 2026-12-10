@@ -229,6 +229,63 @@ object NleTimelineEngine {
         return replaceClip(base, track.id, updatedClip)
     }
 
+    data class ClipMovePreview(
+        val targetTrackId: String,
+        val targetTrackName: String,
+        val resolvedStartMs: Long,
+        val snapGuideMs: Long?,
+        val isTargetLocked: Boolean
+    )
+
+    fun previewMoveClip(
+        project: AnimationProject,
+        clipId: String,
+        targetTrackId: String?,
+        requestedStartMs: Long,
+        magneticSnap: Boolean,
+        playheadMs: Long,
+        snapThresholdMs: Long = 160L
+    ): ClipMovePreview? {
+        val base = ensureBaseTrack(project)
+        val (srcTrack, clip) = findClip(base, clipId) ?: return null
+        val dstTrack = base.videoTracks.find { it.id == targetTrackId } ?: srcTrack
+        val isLocked = srcTrack.isLocked || dstTrack.isLocked
+
+        val snapTargets = if (magneticSnap) {
+            buildSet {
+                add(0L)
+                add(playheadMs.coerceAtLeast(0L))
+                base.videoTracks.forEach { t ->
+                    t.clips.filter { it.id != clip.id }.forEach { other ->
+                        add(other.timelineStartMs)
+                        add(other.timelineEndMs)
+                    }
+                }
+            }
+        } else emptySet()
+
+        val (candidateStart, snappedGuideMs) = applyMagneticSnap(
+            requestedStartMs = requestedStartMs,
+            durationMs = clip.durationMs,
+            snapTargets = snapTargets,
+            magneticSnap = magneticSnap,
+            snapThresholdMs = snapThresholdMs
+        )
+        val othersOnDst = dstTrack.clips.filter { it.id != clip.id }.map { it.timelineStartMs to it.timelineEndMs }
+        val nonOverlappingStart = resolveNearestNonOverlappingSlot(
+            others = othersOnDst,
+            candidateStartMs = candidateStart,
+            durationMs = clip.durationMs
+        )
+        return ClipMovePreview(
+            targetTrackId = dstTrack.id,
+            targetTrackName = dstTrack.name,
+            resolvedStartMs = nonOverlappingStart,
+            snapGuideMs = snappedGuideMs,
+            isTargetLocked = isLocked
+        )
+    }
+
     fun moveClip(
         project: AnimationProject,
         clipId: String,
@@ -240,63 +297,62 @@ object NleTimelineEngine {
     ): Pair<AnimationProject, Long?> {
         val base = ensureBaseTrack(project)
         val (srcTrack, clip) = findClip(base, clipId) ?: return project to null
-        val dstTrack = base.videoTracks.find { it.id == targetTrackId } ?: srcTrack
-        if (srcTrack.isLocked || dstTrack.isLocked) return project to null
+        val preview = previewMoveClip(
+            project = base,
+            clipId = clipId,
+            targetTrackId = targetTrackId,
+            requestedStartMs = requestedStartMs,
+            magneticSnap = magneticSnap,
+            playheadMs = playheadMs,
+            snapThresholdMs = snapThresholdMs
+        ) ?: return project to null
+        if (preview.isTargetLocked) return project to null
 
-        var candidateStart = requestedStartMs.coerceAtLeast(0L)
-        var snappedGuideMs: Long? = null
-
-        if (magneticSnap) {
-            val snapTargets = buildSet {
-                add(0L)
-                add(playheadMs.coerceAtLeast(0L))
-                base.videoTracks.forEach { t ->
-                    t.clips.filter { it.id != clip.id }.forEach { other ->
-                        add(other.timelineStartMs)
-                        add(other.timelineEndMs)
-                    }
-                }
-            }
-            var bestDist = snapThresholdMs + 1L
-            var bestStart = candidateStart
-            for (target in snapTargets) {
-                val distStart = abs(candidateStart - target)
-                if (distStart < bestDist) {
-                    bestDist = distStart
-                    bestStart = target
-                    snappedGuideMs = target
-                }
-                val candidateEnd = candidateStart + clip.durationMs
-                val distEnd = abs(candidateEnd - target)
-                if (distEnd < bestDist && target >= clip.durationMs) {
-                    bestDist = distEnd
-                    bestStart = target - clip.durationMs
-                    snappedGuideMs = target
-                }
-            }
-            if (bestDist <= snapThresholdMs) {
-                candidateStart = bestStart.coerceAtLeast(0L)
-            } else {
-                snappedGuideMs = null
-            }
-        }
-
-        val othersOnDst = dstTrack.clips.filter { it.id != clip.id }
-        val nonOverlappingStart = resolveNonOverlappingStart(othersOnDst, candidateStart, clip.durationMs)
-        val movedClip = clip.copy(timelineStartMs = nonOverlappingStart)
+        val dstTrack = base.videoTracks.find { it.id == preview.targetTrackId } ?: srcTrack
+        val movedClip = clip.copy(timelineStartMs = preview.resolvedStartMs)
 
         val updatedTracks = base.videoTracks.map { t ->
             when {
                 t.id == srcTrack.id && t.id == dstTrack.id ->
-                    t.copy(clips = (othersOnDst + movedClip).sortedBy { it.timelineStartMs })
+                    t.copy(clips = (t.clips.filterNot { it.id == clip.id } + movedClip).sortedBy { it.timelineStartMs })
                 t.id == srcTrack.id ->
                     t.copy(clips = t.clips.filterNot { it.id == clip.id })
                 t.id == dstTrack.id ->
-                    t.copy(clips = (othersOnDst + movedClip).sortedBy { it.timelineStartMs })
+                    t.copy(clips = (t.clips.filterNot { it.id == clip.id } + movedClip).sortedBy { it.timelineStartMs })
                 else -> t
             }
         }
-        return finalizeMutation(base, updatedTracks) to snappedGuideMs
+        return finalizeMutation(base, updatedTracks) to preview.snapGuideMs
+    }
+
+    fun duplicateClip(
+        project: AnimationProject,
+        clipId: String
+    ): Pair<AnimationProject, String?> {
+        val base = ensureBaseTrack(project)
+        val (track, clip) = findClip(base, clipId) ?: return project to null
+        if (track.isLocked) return project to null
+
+        val existing = track.clips.map { it.timelineStartMs to it.timelineEndMs }
+        val nextSlotMs = resolveNearestNonOverlappingSlot(
+            others = existing,
+            candidateStartMs = clip.timelineEndMs,
+            durationMs = clip.durationMs,
+            minAllowedStartMs = clip.timelineEndMs
+        )
+        val cloned = clip.copy(
+            id = java.util.UUID.randomUUID().toString(),
+            title = formatDuplicateTitle(clip.title),
+            timelineStartMs = nextSlotMs,
+            transform = clip.transform.copy(),
+            transformKeyframes = clip.transformKeyframes.map { it.copy(transform = it.transform.copy()) }
+        )
+        val updatedTracks = base.videoTracks.map { t ->
+            if (t.id == track.id) {
+                t.copy(clips = (t.clips + cloned).sortedBy { it.timelineStartMs })
+            } else t
+        }
+        return finalizeMutation(base, updatedTracks) to cloned.id
     }
 
     fun deleteClip(
@@ -397,24 +453,88 @@ object NleTimelineEngine {
         desiredStartMs: Long,
         durationMs: Long
     ): Long {
-        return resolveNonOverlappingStart(existing, desiredStartMs.coerceAtLeast(0L), durationMs)
+        return resolveNearestNonOverlappingSlot(
+            others = existing.map { it.timelineStartMs to it.timelineEndMs },
+            candidateStartMs = desiredStartMs.coerceAtLeast(0L),
+            durationMs = durationMs
+        )
     }
 
-    private fun resolveNonOverlappingStart(
-        others: List<NleVisualClip>,
-        candidateStartMs: Long,
-        durationMs: Long
-    ): Long {
-        val sorted = others.sortedBy { it.timelineStartMs }
-        var start = candidateStartMs.coerceAtLeast(0L)
-        for (other in sorted) {
-            val end = start + durationMs
-            val overlaps = start < other.timelineEndMs && end > other.timelineStartMs
-            if (overlaps) {
-                start = other.timelineEndMs
+    private fun applyMagneticSnap(
+        requestedStartMs: Long,
+        durationMs: Long,
+        snapTargets: Set<Long>,
+        magneticSnap: Boolean,
+        snapThresholdMs: Long
+    ): Pair<Long, Long?> {
+        var candidateStart = requestedStartMs.coerceAtLeast(0L)
+        if (!magneticSnap || snapTargets.isEmpty()) return candidateStart to null
+
+        var bestDist = snapThresholdMs + 1L
+        var bestStart = candidateStart
+        var guideMs: Long? = null
+        for (target in snapTargets) {
+            val distStart = abs(candidateStart - target)
+            if (distStart < bestDist) {
+                bestDist = distStart
+                bestStart = target
+                guideMs = target
+            }
+            val candidateEnd = candidateStart + durationMs
+            val distEnd = abs(candidateEnd - target)
+            if (distEnd < bestDist && target >= durationMs) {
+                bestDist = distEnd
+                bestStart = target - durationMs
+                guideMs = target
             }
         }
-        return start
+        return if (bestDist <= snapThresholdMs) {
+            bestStart.coerceAtLeast(0L) to guideMs
+        } else {
+            candidateStart to null
+        }
+    }
+
+    /**
+     * Collision placement rule (used by both ghost preview and committed drop):
+     * - If `[desired, desired + durationMs)` overlaps no clip on the destination track, keep `desired`.
+     * - Otherwise enumerate every non-overlapping slot `>= minAllowedStartMs` (0/min start, left-adjacent
+     *   `otherStart - durationMs`, and right-adjacent `otherEnd`) and pick the slot nearest to `desired`
+     *   (ties broken forward toward `slot >= desired`).
+     */
+    internal fun resolveNearestNonOverlappingSlot(
+        others: List<Pair<Long, Long>>,
+        candidateStartMs: Long,
+        durationMs: Long,
+        minAllowedStartMs: Long = 0L
+    ): Long {
+        val desired = candidateStartMs.coerceAtLeast(minAllowedStartMs)
+        val sorted = others.sortedBy { it.first }
+        fun isFree(start: Long): Boolean {
+            if (start < minAllowedStartMs) return false
+            val end = start + durationMs
+            return sorted.none { (oStart, oEnd) -> start < oEnd && end > oStart }
+        }
+        if (isFree(desired)) return desired
+
+        val validCandidates = mutableListOf<Long>()
+        if (isFree(minAllowedStartMs)) validCandidates.add(minAllowedStartMs)
+        for ((oStart, oEnd) in sorted) {
+            val before = oStart - durationMs
+            if (isFree(before)) validCandidates.add(before)
+            if (isFree(oEnd)) validCandidates.add(oEnd)
+        }
+        if (validCandidates.isEmpty()) {
+            return maxOf(minAllowedStartMs, sorted.maxOfOrNull { it.second } ?: minAllowedStartMs)
+        }
+        return validCandidates.minWith(
+            compareBy<Long> { abs(it - desired) }.thenBy { if (it >= desired) 0 else 1 }.thenBy { it }
+        )
+    }
+
+    private fun formatDuplicateTitle(title: String): String {
+        val trimmed = title.removeSuffix(" Copy").ifBlank { "Clip" }
+        return "$trimmed Copy"
     }
 
     private fun finalizeMutation(
@@ -522,7 +642,11 @@ object NleTimelineEngine {
         val tracks = base.audioTracks
         val target = tracks.find { it.id == trackId } ?: tracks.first()
         val desiredStart = if (clip.timelineStartMs >= 0L) clip.timelineStartMs else (target.clips.maxOfOrNull { it.timelineEndMs } ?: 0L)
-        val freeStart = resolveNonOverlappingAudioStart(target.clips, desiredStart, clip.durationMs)
+        val freeStart = resolveNearestNonOverlappingSlot(
+            others = target.clips.map { it.timelineStartMs to it.timelineEndMs },
+            candidateStartMs = desiredStart,
+            durationMs = clip.durationMs
+        )
         val placed = clip.copy(timelineStartMs = freeStart)
         val updated = tracks.map { t ->
             if (t.id == target.id) t.copy(clips = (t.clips + placed).sortedBy { it.timelineStartMs }) else t
@@ -608,7 +732,7 @@ object NleTimelineEngine {
         return replaceAudioClip(base, track.id, updated)
     }
 
-    fun moveAudioClip(
+    fun previewMoveAudioClip(
         project: AnimationProject,
         clipId: String,
         targetTrackId: String?,
@@ -616,15 +740,13 @@ object NleTimelineEngine {
         magneticSnap: Boolean,
         playheadMs: Long,
         snapThresholdMs: Long = 160L
-    ): Pair<AnimationProject, Long?> {
+    ): ClipMovePreview? {
         val base = ensureAudioBaseTrack(project)
-        val (srcTrack, clip) = findAudioClip(base, clipId) ?: return project to null
+        val (srcTrack, clip) = findAudioClip(base, clipId) ?: return null
         val dstTrack = base.audioTracks.find { it.id == targetTrackId } ?: srcTrack
 
-        var candidate = requestedStartMs.coerceAtLeast(0L)
-        var guideMs: Long? = null
-        if (magneticSnap) {
-            val snapTargets = buildSet {
+        val snapTargets = if (magneticSnap) {
+            buildSet {
                 add(0L)
                 add(playheadMs.coerceAtLeast(0L))
                 base.resolvedVideoTracks().flatMap { it.clips }.forEach {
@@ -636,40 +758,86 @@ object NleTimelineEngine {
                     add(it.timelineEndMs)
                 }
             }
-            var bestDist = snapThresholdMs + 1L
-            var bestStart = candidate
-            for (target in snapTargets) {
-                val ds = abs(candidate - target)
-                if (ds < bestDist) {
-                    bestDist = ds
-                    bestStart = target
-                    guideMs = target
-                }
-                val de = abs(candidate + clip.durationMs - target)
-                if (de < bestDist && target >= clip.durationMs) {
-                    bestDist = de
-                    bestStart = target - clip.durationMs
-                    guideMs = target
-                }
-            }
-            if (bestDist <= snapThresholdMs) candidate = bestStart.coerceAtLeast(0L) else guideMs = null
-        }
+        } else emptySet()
 
-        val others = dstTrack.clips.filter { it.id != clip.id }
-        val placedStart = resolveNonOverlappingAudioStart(others, candidate, clip.durationMs)
-        val moved = clip.copy(timelineStartMs = placedStart)
+        val (candidate, guideMs) = applyMagneticSnap(
+            requestedStartMs = requestedStartMs,
+            durationMs = clip.durationMs,
+            snapTargets = snapTargets,
+            magneticSnap = magneticSnap,
+            snapThresholdMs = snapThresholdMs
+        )
+        val others = dstTrack.clips.filter { it.id != clip.id }.map { it.timelineStartMs to it.timelineEndMs }
+        val placedStart = resolveNearestNonOverlappingSlot(
+            others = others,
+            candidateStartMs = candidate,
+            durationMs = clip.durationMs
+        )
+        return ClipMovePreview(
+            targetTrackId = dstTrack.id,
+            targetTrackName = dstTrack.name,
+            resolvedStartMs = placedStart,
+            snapGuideMs = guideMs,
+            isTargetLocked = false
+        )
+    }
+
+    fun moveAudioClip(
+        project: AnimationProject,
+        clipId: String,
+        targetTrackId: String?,
+        requestedStartMs: Long,
+        magneticSnap: Boolean,
+        playheadMs: Long,
+        snapThresholdMs: Long = 160L
+    ): Pair<AnimationProject, Long?> {
+        val base = ensureAudioBaseTrack(project)
+        val (srcTrack, clip) = findAudioClip(base, clipId) ?: return project to null
+        val preview = previewMoveAudioClip(
+            project = base,
+            clipId = clipId,
+            targetTrackId = targetTrackId,
+            requestedStartMs = requestedStartMs,
+            magneticSnap = magneticSnap,
+            playheadMs = playheadMs,
+            snapThresholdMs = snapThresholdMs
+        ) ?: return project to null
+
+        val dstTrack = base.audioTracks.find { it.id == preview.targetTrackId } ?: srcTrack
+        val moved = clip.copy(timelineStartMs = preview.resolvedStartMs)
         val updated = base.audioTracks.map { t ->
             when {
                 t.id == srcTrack.id && t.id == dstTrack.id ->
-                    t.copy(clips = (others + moved).sortedBy { it.timelineStartMs })
+                    t.copy(clips = (t.clips.filterNot { it.id == clip.id } + moved).sortedBy { it.timelineStartMs })
                 t.id == srcTrack.id ->
                     t.copy(clips = t.clips.filterNot { it.id == clip.id })
                 t.id == dstTrack.id ->
-                    t.copy(clips = (others + moved).sortedBy { it.timelineStartMs })
+                    t.copy(clips = (t.clips.filterNot { it.id == clip.id } + moved).sortedBy { it.timelineStartMs })
                 else -> t
             }
         }
-        return finalizeAudioMutation(base, updated) to guideMs
+        return finalizeAudioMutation(base, updated) to preview.snapGuideMs
+    }
+
+    fun duplicateAudioClip(project: AnimationProject, clipId: String): Pair<AnimationProject, String?> {
+        val base = ensureAudioBaseTrack(project)
+        val (track, clip) = findAudioClip(base, clipId) ?: return project to null
+        val existing = track.clips.map { it.timelineStartMs to it.timelineEndMs }
+        val nextSlot = resolveNearestNonOverlappingSlot(
+            others = existing,
+            candidateStartMs = clip.timelineEndMs,
+            durationMs = clip.durationMs,
+            minAllowedStartMs = clip.timelineEndMs
+        )
+        val cloned = clip.copy(
+            id = java.util.UUID.randomUUID().toString(),
+            title = formatDuplicateTitle(clip.title),
+            timelineStartMs = nextSlot
+        )
+        val updated = base.audioTracks.map { t ->
+            if (t.id == track.id) t.copy(clips = (t.clips + cloned).sortedBy { it.timelineStartMs }) else t
+        }
+        return finalizeAudioMutation(base, updated) to cloned.id
     }
 
     fun deleteAudioClip(project: AnimationProject, clipId: String, ripple: Boolean = false): AnimationProject {
@@ -736,22 +904,6 @@ object NleTimelineEngine {
             } else t
         }
         return finalizeAudioMutation(project, tracks)
-    }
-
-    private fun resolveNonOverlappingAudioStart(
-        others: List<NleAudioClip>,
-        candidateStartMs: Long,
-        durationMs: Long
-    ): Long {
-        val sorted = others.sortedBy { it.timelineStartMs }
-        var start = candidateStartMs.coerceAtLeast(0L)
-        for (other in sorted) {
-            val end = start + durationMs
-            if (start < other.timelineEndMs && end > other.timelineStartMs) {
-                start = other.timelineEndMs
-            }
-        }
-        return start
     }
 
     private fun finalizeAudioMutation(project: AnimationProject, tracks: List<NleAudioTrack>): AnimationProject {
