@@ -9,6 +9,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.frameforge.ai.AiMotionAssistant
 import com.example.frameforge.ai.ColorPaletteSuggestion
+import com.example.frameforge.audio.MicRecorder
+import com.example.frameforge.audio.WaveformPeaks
 import com.example.frameforge.engine.DrawingEngine
 import com.example.frameforge.engine.InverseKinematics
 import com.example.frameforge.engine.ProceduralMotion
@@ -16,6 +18,8 @@ import com.example.frameforge.export.ProjectMediaStore
 import com.example.frameforge.export.ProjectStorage
 import com.example.frameforge.log.AppLogger
 import com.example.frameforge.model.A2VideoClip
+import com.example.frameforge.model.NleAudioClip
+import com.example.frameforge.model.NleAudioTrack
 import com.example.frameforge.model.NleSchemaMigration
 import com.example.frameforge.model.NleTimelineEngine
 import com.example.frameforge.model.NleTransform
@@ -139,6 +143,16 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _selectedNleClipId = MutableStateFlow<String?>(null)
     val selectedNleClipId: StateFlow<String?> = _selectedNleClipId.asStateFlow()
+
+    private val _selectedAudioClipId = MutableStateFlow<String?>(null)
+    val selectedAudioClipId: StateFlow<String?> = _selectedAudioClipId.asStateFlow()
+
+    private val micRecorder = MicRecorder()
+    val isRecordingVoiceover: StateFlow<Boolean> = micRecorder.isRecording
+    val micLevel: StateFlow<Float> = micRecorder.level
+    val micElapsedMs: StateFlow<Long> = micRecorder.elapsedMs
+    private var voiceoverTargetTrackId: String? = null
+    private var voiceoverStartTimelineMs: Long = 0L
 
     private val _activeLayerId = MutableStateFlow("layer_sketch")
     val activeLayerId: StateFlow<String> = _activeLayerId.asStateFlow()
@@ -952,6 +966,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             _currentFrame.value = 0
             _timelinePositionMs.value = 0L
             _selectedNleClipId.value = loaded.resolvedVideoTracks().flatMap { it.clips }.firstOrNull()?.id
+            _selectedAudioClipId.value = loaded.resolvedAudioTracks().flatMap { it.clips }.firstOrNull()?.id
             if (loaded.layers.isNotEmpty()) {
                 _activeLayerId.value = loaded.layers.first().id
             }
@@ -1007,6 +1022,11 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 listOf(NleVideoTrack(id = "track_v1", name = "V1", zOrder = 0))
             } else {
                 emptyList()
+            },
+            audioTracks = if (projectType == ProjectType.VIDEO) {
+                listOf(NleAudioTrack(id = "track_a1", name = "A1"))
+            } else {
+                emptyList()
             }
         )
         val initialCels = if (projectType == ProjectType.DRAW) {
@@ -1025,6 +1045,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         _currentFrame.value = 0
         _timelinePositionMs.value = 0L
         _selectedNleClipId.value = null
+        _selectedAudioClipId.value = null
         _activeLayerId.value = newProj.layers.first().id
         undoStack.clear()
         redoStack.clear()
@@ -2806,12 +2827,30 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     fun selectNleClip(clipId: String?) {
         _selectedNleClipId.value = clipId
+        if (clipId != null) {
+            _selectedAudioClipId.value = null
+        }
+    }
+
+    fun selectAudioClip(clipId: String?) {
+        _selectedAudioClipId.value = clipId
+        if (clipId != null) {
+            _selectedNleClipId.value = null
+        }
     }
 
     fun ensureVideoTracksReady() {
-        val cur = _project.value
-        if (cur.projectType == ProjectType.VIDEO && cur.videoTracks.isEmpty()) {
-            _project.value = NleTimelineEngine.ensureBaseTrack(cur)
+        var cur = _project.value
+        if (cur.projectType == ProjectType.VIDEO) {
+            if (cur.videoTracks.isEmpty()) {
+                cur = NleTimelineEngine.ensureBaseTrack(cur)
+            }
+            if (cur.audioTracks.isEmpty()) {
+                cur = NleTimelineEngine.ensureAudioBaseTrack(cur)
+            }
+            if (cur !== _project.value) {
+                _project.value = cur
+            }
         }
     }
 
@@ -3064,6 +3103,229 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     fun captureNleHistoryCheckpoint() {
         pushHistory()
+    }
+
+    // --- UI-2B MULTI-TRACK AUDIO & VOICEOVER ACTIONS ---
+
+    fun addNleAudioTrack() {
+        pushHistory()
+        _project.value = NleTimelineEngine.addAudioTrack(_project.value)
+        showStatus("Added audio track")
+    }
+
+    fun toggleAudioMute(trackId: String) {
+        pushHistory()
+        _project.value = NleTimelineEngine.toggleAudioTrackMute(_project.value, trackId)
+    }
+
+    fun toggleAudioSolo(trackId: String) {
+        pushHistory()
+        _project.value = NleTimelineEngine.toggleAudioTrackSolo(_project.value, trackId)
+    }
+
+    fun setAudioTrackVolume(trackId: String, volume: Float) {
+        _project.value = NleTimelineEngine.setAudioTrackVolume(_project.value, trackId, volume)
+    }
+
+    fun setAudioTrackPan(trackId: String, pan: Float) {
+        _project.value = NleTimelineEngine.setAudioTrackPan(_project.value, trackId, pan)
+    }
+
+    fun deleteEmptyAudioTrack(trackId: String) {
+        pushHistory()
+        _project.value = NleTimelineEngine.deleteEmptyAudioTrack(_project.value, trackId)
+    }
+
+    fun importAudioToTrack(uri: Uri, fileName: String, targetTrackId: String? = null) {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val context = getApplication<Application>()
+                val projId = _project.value.id
+                withContext(Dispatchers.Main) { showStatus("Importing audio '$fileName'...") }
+                val savedFile = ProjectMediaStore.persistImportedAudio(context, projId, uri, fileName)
+                    ?: run {
+                        withContext(Dispatchers.Main) { showStatus("Could not read selected audio") }
+                        return@launch
+                    }
+                val (rawDurMs, peaks) = WaveformPeaks.extractFromFile(savedFile.absolutePath, bucketCount = 140)
+                val safeDur = rawDurMs.coerceAtLeast(300L)
+                withContext(Dispatchers.Main) {
+                    pushHistory()
+                    val clip = NleAudioClip(
+                        title = fileName,
+                        audioUri = savedFile.absolutePath,
+                        timelineStartMs = -1L,
+                        durationMs = safeDur,
+                        sourceStartMs = 0L,
+                        sourceDurationMs = safeDur,
+                        speed = 1.0f,
+                        gain = 1.0f,
+                        isVoiceover = false,
+                        waveformPeaks = peaks
+                    )
+                    _project.value = NleTimelineEngine.appendAudioClip(_project.value, targetTrackId, clip)
+                    _selectedAudioClipId.value = clip.id
+                    _selectedNleClipId.value = null
+                    storage.saveProject(_project.value)
+                    showStatus("Added audio '$fileName' (${safeDur / 1000f}s)")
+                }
+            } catch (e: Exception) {
+                AppLogger.e("IMPORT_AUDIO_V3", "Failed audio import", e)
+                withContext(Dispatchers.Main) { showStatus("Audio import failed: ${e.message}") }
+            }
+        }
+    }
+
+    fun startVoiceoverRecording(targetTrackId: String? = null): Boolean {
+        val context = getApplication<Application>()
+        val granted = androidx.core.content.ContextCompat.checkSelfPermission(
+            context,
+            android.Manifest.permission.RECORD_AUDIO
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (!granted) {
+            showStatus("Microphone permission required for voiceover")
+            return false
+        }
+        val ensured = NleTimelineEngine.ensureAudioBaseTrack(_project.value)
+        if (ensured !== _project.value) _project.value = ensured
+        val tracks = ensured.audioTracks
+        val preferredTrackId = targetTrackId
+            ?: tracks.lastOrNull { it.clips.isEmpty() }?.id
+            ?: tracks.lastOrNull()?.id
+        val outFile = ProjectMediaStore.createVoiceoverWavFile(context, ensured.id)
+        voiceoverTargetTrackId = preferredTrackId
+        voiceoverStartTimelineMs = _timelinePositionMs.value.coerceAtLeast(0L)
+        val ok = micRecorder.start(outFile)
+        if (ok) {
+            showStatus("Recording voiceover at ${voiceoverStartTimelineMs / 1000f}s...")
+        } else {
+            showStatus("Microphone unavailable")
+        }
+        return ok
+    }
+
+    fun stopVoiceoverRecording() {
+        val stopped = micRecorder.stop()
+        if (stopped == null) {
+            showStatus("Recording stopped")
+            return
+        }
+        val (wavFile, elapsedMs) = stopped
+        if (elapsedMs < 150L || !wavFile.exists() || wavFile.length() <= 44L) {
+            runCatching { wavFile.delete() }
+            showStatus("Voiceover too short; discarded")
+            return
+        }
+        val dstTrackId = voiceoverTargetTrackId
+        val startAtMs = voiceoverStartTimelineMs
+        viewModelScope.launch(Dispatchers.IO) {
+            val (measuredDur, peaks) = WaveformPeaks.extractFromFile(wavFile.absolutePath, bucketCount = 140)
+            val finalDur = measuredDur.coerceAtLeast(elapsedMs).coerceAtLeast(250L)
+            withContext(Dispatchers.Main) {
+                pushHistory()
+                val clip = NleAudioClip(
+                    title = "Voiceover",
+                    audioUri = wavFile.absolutePath,
+                    timelineStartMs = startAtMs,
+                    durationMs = finalDur,
+                    sourceStartMs = 0L,
+                    sourceDurationMs = finalDur,
+                    speed = 1.0f,
+                    gain = 1.0f,
+                    isVoiceover = true,
+                    waveformPeaks = peaks
+                )
+                _project.value = NleTimelineEngine.appendAudioClip(_project.value, dstTrackId, clip)
+                _selectedAudioClipId.value = clip.id
+                _selectedNleClipId.value = null
+                storage.saveProject(_project.value)
+                showStatus("Saved Voiceover (${finalDur / 1000f}s)")
+            }
+        }
+    }
+
+    fun splitSelectedAudioClip(clipId: String? = null, atMs: Long? = null) {
+        val pos = atMs ?: _timelinePositionMs.value
+        val cur = _project.value
+        val targetId = clipId
+            ?: _selectedAudioClipId.value?.takeIf { id ->
+                val found = NleTimelineEngine.findAudioClip(cur, id)?.second
+                found != null && pos in (found.timelineStartMs + 200L)..(found.timelineEndMs - 200L)
+            }
+            ?: cur.resolvedAudioTracks().flatMap { it.clips }
+                .firstOrNull { pos in (it.timelineStartMs + 200L)..(it.timelineEndMs - 200L) }?.id
+            ?: _selectedAudioClipId.value
+        if (targetId == null) {
+            showStatus("Move playhead inside an audio clip to split")
+            return
+        }
+        pushHistory()
+        val (updated, secondId) = NleTimelineEngine.splitAudioClipAt(cur, targetId, pos)
+        if (secondId != null) {
+            _project.value = updated
+            _selectedAudioClipId.value = secondId
+            showStatus("Split audio at ${pos / 1000f}s")
+        } else {
+            showStatus("Audio clip too short or playhead at edge")
+        }
+    }
+
+    fun trimAudioClipIn(clipId: String, newStartMs: Long) {
+        _project.value = NleTimelineEngine.trimAudioClipIn(_project.value, clipId, newStartMs)
+    }
+
+    fun trimAudioClipOut(clipId: String, newEndMs: Long) {
+        _project.value = NleTimelineEngine.trimAudioClipOut(_project.value, clipId, newEndMs)
+    }
+
+    fun moveAudioClip(
+        clipId: String,
+        targetTrackId: String?,
+        requestedStartMs: Long,
+        magneticSnap: Boolean
+    ): Long? {
+        val (updated, guideMs) = NleTimelineEngine.moveAudioClip(
+            project = _project.value,
+            clipId = clipId,
+            targetTrackId = targetTrackId,
+            requestedStartMs = requestedStartMs,
+            magneticSnap = magneticSnap,
+            playheadMs = _timelinePositionMs.value
+        )
+        _project.value = updated
+        return guideMs
+    }
+
+    fun deleteAudioClip(clipId: String? = null, ripple: Boolean = false) {
+        val target = clipId ?: _selectedAudioClipId.value ?: return
+        pushHistory()
+        _project.value = NleTimelineEngine.deleteAudioClip(_project.value, target, ripple)
+        if (_selectedAudioClipId.value == target) {
+            _selectedAudioClipId.value = _project.value.resolvedAudioTracks().flatMap { it.clips }.firstOrNull()?.id
+        }
+        showStatus(if (ripple) "Ripple deleted audio" else "Deleted audio clip")
+    }
+
+    fun updateAudioClipParams(
+        clipId: String,
+        gain: Float? = null,
+        fadeInMs: Long? = null,
+        fadeOutMs: Long? = null,
+        speed: Float? = null
+    ) {
+        _project.value = NleTimelineEngine.updateAudioClipParams(
+            project = _project.value,
+            clipId = clipId,
+            gain = gain,
+            fadeInMs = fadeInMs,
+            fadeOutMs = fadeOutMs,
+            speed = speed
+        )
+    }
+
+    override fun onCleared() {
+        micRecorder.release()
+        super.onCleared()
     }
 }
 

@@ -14,6 +14,8 @@ import com.example.frameforge.model.CanvasBackgroundPreset
 import com.example.frameforge.model.DrawingCel
 import com.example.frameforge.model.DrawingStroke
 import com.example.frameforge.model.EasingCurve
+import com.example.frameforge.model.NleAudioClip
+import com.example.frameforge.model.NleAudioTrack
 import com.example.frameforge.model.NleSchemaMigration
 import com.example.frameforge.model.NleTransform
 import com.example.frameforge.model.NleVideoTrack
@@ -399,7 +401,7 @@ class ProjectStorage(private val context: Context) {
 
     internal fun serializeProject(p: AnimationProject): JSONObject {
         val root = JSONObject()
-        val effectiveSchema = if (p.videoTracks.isNotEmpty() || p.schemaVersion >= 3) {
+        val effectiveSchema = if (p.videoTracks.isNotEmpty() || p.audioTracks.isNotEmpty() || p.schemaVersion >= 3) {
             p.schemaVersion.coerceAtLeast(3)
         } else {
             p.schemaVersion.coerceAtLeast(2)
@@ -648,6 +650,43 @@ class ProjectStorage(private val context: Context) {
                 })
             }
             root.put("videoTracks", vTracksArr)
+        }
+
+        // Schema v3 Multi-Track Audio Tracks (A1..An)
+        if (p.audioTracks.isNotEmpty()) {
+            val aTracksArr = JSONArray()
+            p.audioTracks.forEach { track ->
+                val aClipsArr = JSONArray()
+                track.clips.forEach { clip ->
+                    val peaksArr = JSONArray()
+                    clip.waveformPeaks.take(256).forEach { peaksArr.put(it.toDouble()) }
+                    aClipsArr.put(JSONObject().apply {
+                        put("id", clip.id)
+                        put("title", clip.title)
+                        put("audioUri", clip.audioUri)
+                        put("timelineStartMs", clip.timelineStartMs)
+                        put("durationMs", clip.durationMs)
+                        put("sourceStartMs", clip.sourceStartMs)
+                        put("sourceDurationMs", clip.sourceDurationMs)
+                        put("speed", clip.speed.toDouble())
+                        put("gain", clip.gain.toDouble())
+                        put("fadeInMs", clip.fadeInMs)
+                        put("fadeOutMs", clip.fadeOutMs)
+                        put("isVoiceover", clip.isVoiceover)
+                        put("waveformPeaks", peaksArr)
+                    })
+                }
+                aTracksArr.put(JSONObject().apply {
+                    put("id", track.id)
+                    put("name", track.name)
+                    put("isMuted", track.isMuted)
+                    put("isSolo", track.isSolo)
+                    put("volume", track.volume.toDouble())
+                    put("pan", track.pan.toDouble())
+                    put("clips", aClipsArr)
+                })
+            }
+            root.put("audioTracks", aTracksArr)
         }
 
         return root
@@ -1017,6 +1056,59 @@ class ProjectStorage(private val context: Context) {
             )
         }
 
+        val audioTracks = mutableListOf<NleAudioTrack>()
+        val aTracksArr = json.optJSONArray("audioTracks")
+        if (aTracksArr != null) {
+            for (i in 0 until aTracksArr.length()) {
+                val tObj = aTracksArr.getJSONObject(i)
+                val parsedClips = mutableListOf<NleAudioClip>()
+                val acArr = tObj.optJSONArray("clips")
+                if (acArr != null) {
+                    for (j in 0 until acArr.length()) {
+                        val cObj = acArr.getJSONObject(j)
+                        val peaksArr = cObj.optJSONArray("waveformPeaks")
+                        val peaks = mutableListOf<Float>()
+                        if (peaksArr != null) {
+                            val lim = minOf(peaksArr.length(), 256)
+                            for (pIdx in 0 until lim) {
+                                peaks.add(peaksArr.optDouble(pIdx, 0.0).toFloat().coerceIn(0f, 1f))
+                            }
+                        }
+                        parsedClips.add(
+                            NleAudioClip(
+                                id = cObj.optString("id", java.util.UUID.randomUUID().toString()),
+                                title = cObj.optString("title", "Audio Clip"),
+                                audioUri = cObj.optString("audioUri", ""),
+                                timelineStartMs = cObj.optLong("timelineStartMs", 0L),
+                                durationMs = cObj.optLong("durationMs", 2_000L),
+                                sourceStartMs = cObj.optLong("sourceStartMs", 0L),
+                                sourceDurationMs = cObj.optLong("sourceDurationMs", 0L),
+                                speed = cObj.optDouble("speed", 1.0).toFloat(),
+                                gain = cObj.optDouble("gain", 1.0).toFloat(),
+                                fadeInMs = cObj.optLong("fadeInMs", 0L),
+                                fadeOutMs = cObj.optLong("fadeOutMs", 0L),
+                                isVoiceover = cObj.optBoolean("isVoiceover", false),
+                                waveformPeaks = peaks
+                            )
+                        )
+                    }
+                }
+                audioTracks.add(
+                    NleAudioTrack(
+                        id = tObj.optString("id", "track_a${i + 1}"),
+                        name = tObj.optString("name", "A${i + 1}"),
+                        isMuted = tObj.optBoolean("isMuted", false),
+                        isSolo = tObj.optBoolean("isSolo", false),
+                        volume = tObj.optDouble("volume", 1.0).toFloat(),
+                        pan = tObj.optDouble("pan", 0.0).toFloat(),
+                        clips = parsedClips
+                    )
+                )
+            }
+        } else if (projectType == ProjectType.VIDEO && schemaVersion >= 3) {
+            audioTracks.add(NleAudioTrack(id = "track_a1", name = "A1"))
+        }
+
         return AnimationProject(
             id = id,
             schemaVersion = schemaVersion,
@@ -1036,6 +1128,7 @@ class ProjectStorage(private val context: Context) {
             videoTrack = videoTrack,
             videoTracks = videoTracks,
             audioTrack = audioTrack,
+            audioTracks = audioTracks,
             pdfTrack = pdfTrack,
             objectTracks = objectTracks,
             createdAt = createdAt,

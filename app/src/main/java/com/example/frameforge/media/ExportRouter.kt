@@ -29,8 +29,14 @@ object ExportRouter {
         val hasNleClips = project.resolvedVideoTracks().any { track ->
             track.isVisible && track.clips.any { it.kind == VisualClipKind.VIDEO && !it.sourceUri.isNullOrBlank() }
         }
+        val hasAudioClips = project.resolvedAudioTracks().any { t ->
+            t.clips.any { it.audioUri.isNotBlank() }
+        }
+        val hasStickers = project.resolvedVideoTracks().any { track ->
+            track.isVisible && track.clips.any { it.kind == VisualClipKind.DRAWING_STICKER && !it.sourceUri.isNullOrBlank() }
+        }
         val hasLegacyClips = project.videoTrack.clips.any { it.isCustomVideo && !it.videoUri.isNullOrBlank() }
-        if (!hasNleClips && !hasLegacyClips) return false
+        if (!hasNleClips && !hasLegacyClips && !hasAudioClips && !hasStickers) return false
         return project.projectType == ProjectType.VIDEO
     }
 

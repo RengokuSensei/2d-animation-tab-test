@@ -162,6 +162,34 @@ data class NleVideoTrack(
     val clips: List<NleVisualClip> = emptyList()
 )
 
+data class NleAudioClip(
+    val id: String = java.util.UUID.randomUUID().toString(),
+    val title: String = "audio_clip.mp3",
+    val audioUri: String = "",
+    val timelineStartMs: Long = 0L,
+    val durationMs: Long = 2_000L,
+    val sourceStartMs: Long = 0L,
+    val sourceDurationMs: Long = 0L,
+    val speed: Float = 1.0f,
+    val gain: Float = 1.0f,
+    val fadeInMs: Long = 0L,
+    val fadeOutMs: Long = 0L,
+    val isVoiceover: Boolean = false,
+    val waveformPeaks: List<Float> = emptyList()
+) {
+    val timelineEndMs: Long get() = timelineStartMs + durationMs.coerceAtLeast(100L)
+}
+
+data class NleAudioTrack(
+    val id: String = java.util.UUID.randomUUID().toString(),
+    val name: String = "A1",
+    val isMuted: Boolean = false,
+    val isSolo: Boolean = false,
+    val volume: Float = 1.0f,
+    val pan: Float = 0.0f,
+    val clips: List<NleAudioClip> = emptyList()
+)
+
 object NleSchemaMigration {
     fun migrateLegacyVideoTrack(
         legacyTrack: VideoRotoscopingTrack,
@@ -337,6 +365,7 @@ data class AnimationProject(
     val videoTrack: VideoRotoscopingTrack = VideoRotoscopingTrack(),
     val videoTracks: List<NleVideoTrack> = emptyList(),
     val audioTrack: AudioTrack = AudioTrack(isEnabled = false, waveformPeaks = emptyList()),
+    val audioTracks: List<NleAudioTrack> = emptyList(),
     val pdfTrack: com.example.frameforge.pdf.PdfDocumentTrack = com.example.frameforge.pdf.PdfDocumentTrack(),
     val objectTracks: List<ObjectTransformTrack> = emptyList(),
     val createdAt: Long = System.currentTimeMillis(),
@@ -356,11 +385,24 @@ data class AnimationProject(
         }
     }
 
+    fun resolvedAudioTracks(): List<NleAudioTrack> {
+        return audioTracks.ifEmpty {
+            if (projectType == ProjectType.VIDEO) {
+                listOf(NleAudioTrack(id = "track_a1", name = "A1"))
+            } else {
+                emptyList()
+            }
+        }
+    }
+
     fun resolvedTimelineDurationMs(): Long {
         val frameDurationMs = ((totalFrames.coerceAtLeast(1) * 1_000L) / fps.coerceAtLeast(1)).coerceAtLeast(100L)
         val trackMaxMs = resolvedVideoTracks()
             .flatMap { it.clips }
             .maxOfOrNull { it.timelineEndMs } ?: 0L
-        return maxOf(frameDurationMs, trackMaxMs)
+        val audioMaxMs = resolvedAudioTracks()
+            .flatMap { it.clips }
+            .maxOfOrNull { it.timelineEndMs } ?: 0L
+        return maxOf(frameDurationMs, trackMaxMs, audioMaxMs)
     }
 }

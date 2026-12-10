@@ -1,11 +1,14 @@
 package com.example.frameforge.ui.videoeditor
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,11 +19,19 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.core.content.ContextCompat
+import com.example.frameforge.audio.StereoLevelMeterBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -66,6 +77,10 @@ fun VideoEditorScreen(
     val project by viewModel.project.collectAsState()
     val timelineMs by viewModel.timelinePositionMs.collectAsState()
     val selectedClipId by viewModel.selectedNleClipId.collectAsState()
+    val selectedAudioClipId by viewModel.selectedAudioClipId.collectAsState()
+    val isRecordingVoiceover by viewModel.isRecordingVoiceover.collectAsState()
+    val micLevel by viewModel.micLevel.collectAsState()
+    val micElapsedMs by viewModel.micElapsedMs.collectAsState()
     val statusMessage by viewModel.statusMessage.collectAsState()
     val exportState by viewModel.localExportState.collectAsState()
     val canUndo by viewModel.canUndoFlow.collectAsState()
@@ -90,11 +105,17 @@ fun VideoEditorScreen(
     val resolvedTracks = remember(project.videoTracks, project.videoTrack) {
         project.resolvedVideoTracks()
     }
-    val totalDurationMs = remember(project.totalFrames, project.fps, resolvedTracks) {
+    val resolvedAudioTracks = remember(project.audioTracks) {
+        project.resolvedAudioTracks()
+    }
+    val totalDurationMs = remember(project.totalFrames, project.fps, resolvedTracks, resolvedAudioTracks) {
         project.resolvedTimelineDurationMs()
     }
     val selectedMatch = remember(resolvedTracks, selectedClipId) {
         NleTimelineEngine.findClip(project, selectedClipId)
+    }
+    val selectedAudioMatch = remember(resolvedAudioTracks, selectedAudioClipId) {
+        NleTimelineEngine.findAudioClip(project, selectedAudioClipId)
     }
 
     LaunchedEffect(project.id) {
@@ -112,14 +133,15 @@ fun VideoEditorScreen(
         }
     }
 
-    // Sync MultiTrackPreviewController whenever tracks, position, play state, or quality change
-    LaunchedEffect(resolvedTracks, timelineMs, isPlaying, qualityMode) {
+    // Sync MultiTrackPreviewController whenever tracks, audio tracks, position, play state, or quality change
+    LaunchedEffect(resolvedTracks, resolvedAudioTracks, timelineMs, isPlaying, qualityMode) {
         previewController.setQualityMode(qualityMode)
         previewController.syncTimeline(
             context = context,
             tracks = resolvedTracks,
             timelineMs = timelineMs,
-            isPlaying = isPlaying
+            isPlaying = isPlaying,
+            audioTracks = resolvedAudioTracks
         )
     }
 
@@ -155,6 +177,9 @@ fun VideoEditorScreen(
 
     DisposableEffect(Unit) {
         onDispose {
+            if (viewModel.isRecordingVoiceover.value) {
+                viewModel.stopVoiceoverRecording()
+            }
             previewController.releaseAll()
         }
     }
@@ -163,6 +188,37 @@ fun VideoEditorScreen(
         if (uri != null) {
             val displayName = resolveUriDisplayName(context, uri) ?: "imported_clip.mp4"
             viewModel.importVideoToTrack(uri, displayName)
+        }
+    }
+
+    val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) {
+            val displayName = resolveUriDisplayName(context, uri) ?: "audio_clip.mp3"
+            viewModel.importAudioToTrack(uri, displayName)
+        }
+    }
+
+    val micPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) {
+            isPlaying = false
+            viewModel.startVoiceoverRecording()
+        }
+    }
+
+    val toggleVoiceoverRecording: () -> Unit = {
+        if (isRecordingVoiceover) {
+            viewModel.stopVoiceoverRecording()
+        } else {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.RECORD_AUDIO
+            ) == PackageManager.PERMISSION_GRANTED
+            if (granted) {
+                isPlaying = false
+                viewModel.startVoiceoverRecording()
+            } else {
+                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            }
         }
     }
 
@@ -238,6 +294,46 @@ fun VideoEditorScreen(
                         }
                     )
                     StudioHairlineVertical()
+                    // Slim Stereo L/R dBFS Level Meter + Quick Voiceover Button (Concept Board #2)
+                    Column(
+                        modifier = Modifier
+                            .width(28.dp)
+                            .fillMaxHeight()
+                            .background(StudioTheme.SidebarSurface)
+                            .padding(vertical = 8.dp, horizontal = 3.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(22.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(if (isRecordingVoiceover) StudioTheme.ErrorRed else StudioTheme.PanelElevated)
+                                .border(
+                                    1.dp,
+                                    if (isRecordingVoiceover) StudioTheme.ErrorRed else StudioTheme.HairlineBright,
+                                    RoundedCornerShape(6.dp)
+                                )
+                                .clickable(onClick = toggleVoiceoverRecording)
+                                .testTag("quick_voiceover_btn"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (isRecordingVoiceover) Icons.Default.Stop else Icons.Default.Mic,
+                                contentDescription = if (isRecordingVoiceover) "Stop Voiceover" else "Record Voiceover",
+                                tint = if (isRecordingVoiceover) Color.White else StudioTheme.AudioEmerald,
+                                modifier = Modifier.size(13.dp)
+                            )
+                        }
+                        StereoLevelMeterBar(
+                            playing = isPlaying,
+                            recordingLevel = micLevel,
+                            isRecording = isRecordingVoiceover,
+                            modifier = Modifier.fillMaxWidth().weight(1f)
+                        )
+                        Text("L R", color = StudioTheme.TextMuted, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+                    }
+                    StudioHairlineVertical()
 
                     // Center Stage + Transport + Multi-Track Timeline
                     Column(
@@ -278,7 +374,7 @@ fun VideoEditorScreen(
                             fps = project.fps,
                             isPlaying = isPlaying,
                             isLooping = isLooping,
-                            hasSelectedClip = selectedClipId != null,
+                            hasSelectedClip = selectedClipId != null || selectedAudioClipId != null,
                             onJumpStart = {
                                 isPlaying = false
                                 viewModel.setTimelinePositionMs(0L)
@@ -303,8 +399,20 @@ fun VideoEditorScreen(
                                 isPlaying = false
                                 viewModel.setTimelinePositionMs(totalDurationMs)
                             },
-                            onSplitAtPlayhead = { viewModel.splitSelectedOrPlayheadNleClip() },
-                            onDeleteSelected = { viewModel.deleteNleClip(ripple = false) },
+                            onSplitAtPlayhead = {
+                                if (selectedAudioClipId != null && selectedClipId == null) {
+                                    viewModel.splitSelectedAudioClip()
+                                } else {
+                                    viewModel.splitSelectedOrPlayheadNleClip()
+                                }
+                            },
+                            onDeleteSelected = {
+                                if (selectedAudioClipId != null && selectedClipId == null) {
+                                    viewModel.deleteAudioClip(ripple = false)
+                                } else {
+                                    viewModel.deleteNleClip(ripple = false)
+                                }
+                            },
                             onToggleLoop = { isLooping = !isLooping }
                         )
                         StudioHairlineHorizontal()
@@ -313,6 +421,7 @@ fun VideoEditorScreen(
                             project = project,
                             timelineMs = timelineMs,
                             selectedClipId = selectedClipId,
+                            selectedAudioClipId = selectedAudioClipId,
                             activeTool = activeLeftTool,
                             magneticSnap = magneticSnap,
                             timelineZoom = timelineZoom,
@@ -323,16 +432,27 @@ fun VideoEditorScreen(
                                 viewModel.setTimelinePositionMs(ms)
                             },
                             onSelectClip = { id -> viewModel.selectNleClip(id) },
+                            onSelectAudioClip = { id -> viewModel.selectAudioClip(id) },
                             onAddTrack = { viewModel.addNleVideoTrack() },
+                            onAddAudioTrack = { viewModel.addNleAudioTrack() },
                             onToggleTrackVisible = { id -> viewModel.toggleNleTrackVisibility(id) },
                             onToggleTrackLock = { id -> viewModel.toggleNleTrackLock(id) },
                             onDeleteEmptyTrack = { id -> viewModel.deleteEmptyNleTrack(id) },
+                            onToggleAudioMute = { id -> viewModel.toggleAudioMute(id) },
+                            onToggleAudioSolo = { id -> viewModel.toggleAudioSolo(id) },
+                            onDeleteEmptyAudioTrack = { id -> viewModel.deleteEmptyAudioTrack(id) },
                             onSplitClipAt = { id, ms -> viewModel.splitSelectedOrPlayheadNleClip(id, ms) },
+                            onSplitAudioClipAt = { id, ms -> viewModel.splitSelectedAudioClip(id, ms) },
                             onBeginTimelineEdit = { viewModel.captureNleHistoryCheckpoint() },
                             onTrimIn = { id, newStart -> viewModel.trimNleClipIn(id, newStart) },
                             onTrimOut = { id, newEnd -> viewModel.trimNleClipOut(id, newEnd) },
                             onMoveClip = { id, dstTrack, startMs, snap ->
                                 viewModel.moveNleClip(id, dstTrack, startMs, snap)
+                            },
+                            onTrimAudioIn = { id, newStart -> viewModel.trimAudioClipIn(id, newStart) },
+                            onTrimAudioOut = { id, newEnd -> viewModel.trimAudioClipOut(id, newEnd) },
+                            onMoveAudioClip = { id, dstTrack, startMs, snap ->
+                                viewModel.moveAudioClip(id, dstTrack, startMs, snap)
                             },
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -346,12 +466,19 @@ fun VideoEditorScreen(
                         project = project,
                         selectedTrack = selectedMatch?.first,
                         selectedClip = selectedMatch?.second,
+                        selectedAudioTrack = selectedAudioMatch?.first,
+                        selectedAudioClip = selectedAudioMatch?.second,
+                        isRecordingVoiceover = isRecordingVoiceover,
+                        micLevel = micLevel,
+                        micElapsedMs = micElapsedMs,
                         drawProjects = drawProjects,
                         onSelectTab = { tab ->
                             activeDrawerTab = if (activeDrawerTab == tab) null else tab
                         },
                         onCloseDrawer = { activeDrawerTab = null },
                         onImportVideo = { videoPicker.launch(arrayOf("video/*")) },
+                        onImportAudio = { audioPicker.launch(arrayOf("audio/*")) },
+                        onToggleVoiceoverRecording = toggleVoiceoverRecording,
                         onImportDrawingStickerProject = { drawId ->
                             viewModel.importDrawingProjectAsSticker(drawId)
                         },
@@ -360,12 +487,28 @@ fun VideoEditorScreen(
                             viewModel.selectNleClip(clip.id)
                             viewModel.setTimelinePositionMs(clip.timelineStartMs)
                         },
+                        onSelectAndJumpToAudioClip = { clip ->
+                            viewModel.selectAudioClip(clip.id)
+                            viewModel.setTimelinePositionMs(clip.timelineStartMs)
+                        },
+                        onAddAudioTrack = { viewModel.addNleAudioTrack() },
+                        onToggleAudioMute = { id -> viewModel.toggleAudioMute(id) },
+                        onToggleAudioSolo = { id -> viewModel.toggleAudioSolo(id) },
+                        onSetAudioTrackVolume = { id, v -> viewModel.setAudioTrackVolume(id, v) },
+                        onSetAudioTrackPan = { id, p -> viewModel.setAudioTrackPan(id, p) },
+                        onDeleteEmptyAudioTrack = { id -> viewModel.deleteEmptyAudioTrack(id) },
                         onSplitClip = { id -> viewModel.splitSelectedOrPlayheadNleClip(id) },
                         onSetClipSpeed = { id, spd -> viewModel.setNleClipSpeed(id, spd) },
                         onDeleteClip = { id -> viewModel.deleteNleClip(id, ripple = false) },
                         onBeginTransformEdit = { viewModel.captureNleHistoryCheckpoint() },
                         onUpdateClipTransform = { id, tr -> viewModel.updateNleClipTransform(id, tr) },
-                        onSetTrackOpacity = { id, op -> viewModel.setNleTrackOpacity(id, op) }
+                        onSetTrackOpacity = { id, op -> viewModel.setNleTrackOpacity(id, op) },
+                        onBeginAudioEdit = { viewModel.captureNleHistoryCheckpoint() },
+                        onUpdateAudioClipParams = { id, g, fi, fo, spd ->
+                            viewModel.updateAudioClipParams(id, g, fi, fo, spd)
+                        },
+                        onSplitAudioClip = { id -> viewModel.splitSelectedAudioClip(id) },
+                        onDeleteAudioClip = { id -> viewModel.deleteAudioClip(id, ripple = false) }
                     )
                 }
             }

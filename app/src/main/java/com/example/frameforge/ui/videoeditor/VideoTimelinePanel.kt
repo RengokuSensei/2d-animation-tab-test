@@ -66,11 +66,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -81,6 +84,8 @@ import androidx.compose.ui.unit.sp
 import com.example.frameforge.media.MultiTrackPreviewController
 import com.example.frameforge.media.VideoFilmstripCache
 import com.example.frameforge.model.AnimationProject
+import com.example.frameforge.model.NleAudioClip
+import com.example.frameforge.model.NleAudioTrack
 import com.example.frameforge.model.NleTimelineEngine
 import com.example.frameforge.model.NleVideoTrack
 import com.example.frameforge.model.NleVisualClip
@@ -243,6 +248,7 @@ fun VideoTimelinePanel(
     project: AnimationProject,
     timelineMs: Long,
     selectedClipId: String?,
+    selectedAudioClipId: String? = null,
     activeTool: VideoLeftTool,
     magneticSnap: Boolean,
     timelineZoom: Float,
@@ -250,21 +256,33 @@ fun VideoTimelinePanel(
     onToggleMagneticSnap: () -> Unit,
     onSeekMs: (Long) -> Unit,
     onSelectClip: (String?) -> Unit,
+    onSelectAudioClip: (String?) -> Unit = {},
     onAddTrack: () -> Unit,
+    onAddAudioTrack: () -> Unit = {},
     onToggleTrackVisible: (String) -> Unit,
     onToggleTrackLock: (String) -> Unit,
     onDeleteEmptyTrack: (String) -> Unit,
+    onToggleAudioMute: (String) -> Unit = {},
+    onToggleAudioSolo: (String) -> Unit = {},
+    onDeleteEmptyAudioTrack: (String) -> Unit = {},
     onSplitClipAt: (String, Long) -> Unit,
+    onSplitAudioClipAt: (String, Long) -> Unit = { _, _ -> },
     onBeginTimelineEdit: () -> Unit,
     onTrimIn: (String, Long) -> Unit,
     onTrimOut: (String, Long) -> Unit,
     onMoveClip: (String, String?, Long, Boolean) -> Long?,
+    onTrimAudioIn: (String, Long) -> Unit = { _, _ -> },
+    onTrimAudioOut: (String, Long) -> Unit = { _, _ -> },
+    onMoveAudioClip: (String, String?, Long, Boolean) -> Long? = { _, _, _, _ -> null },
     modifier: Modifier = Modifier
 ) {
     val tracks = remember(project.videoTracks, project.videoTrack) {
         project.resolvedVideoTracks().sortedByDescending { it.zOrder } // Top track first (Vn..V1)
     }
-    val totalDurationMs = remember(project.totalFrames, project.fps, tracks) {
+    val audioTracks = remember(project.audioTracks) {
+        project.resolvedAudioTracks()
+    }
+    val totalDurationMs = remember(project.totalFrames, project.fps, tracks, audioTracks) {
         maxOf(project.resolvedTimelineDurationMs(), 5_000L)
     }
 
@@ -314,8 +332,21 @@ fun VideoTimelinePanel(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Icon(Icons.Default.Add, contentDescription = "Add Track", tint = StudioTheme.VideoIndigo, modifier = Modifier.size(13.dp))
-                    Text("Track", color = StudioTheme.TextPrimary, fontSize = 10.sp, fontWeight = FontWeight.Medium)
+                    Icon(Icons.Default.Add, contentDescription = "Add Video Track", tint = StudioTheme.VideoIndigo, modifier = Modifier.size(13.dp))
+                    Text("V-Track", color = StudioTheme.TextPrimary, fontSize = 10.sp, fontWeight = FontWeight.Medium)
+                }
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(StudioTheme.PanelElevated)
+                        .border(1.dp, StudioTheme.HairlineBright, RoundedCornerShape(6.dp))
+                        .clickable(enabled = audioTracks.size < NleTimelineEngine.MAX_AUDIO_TRACKS, onClick = onAddAudioTrack)
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = "Add Audio Track", tint = StudioTheme.AudioCyan, modifier = Modifier.size(13.dp))
+                    Text("Audio", color = StudioTheme.TextPrimary, fontSize = 10.sp, fontWeight = FontWeight.Medium)
                 }
             }
 
@@ -412,6 +443,33 @@ fun VideoTimelinePanel(
                         )
                         StudioHairlineHorizontal()
                     }
+                    // Audio Section Divider (matches right column height 20.dp)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(20.dp)
+                            .background(StudioTheme.PanelSurface)
+                            .padding(horizontal = 8.dp),
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        Text(
+                            text = "AUDIO STEMS",
+                            color = StudioTheme.AudioCyan,
+                            fontSize = 8.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    StudioHairlineHorizontal()
+                    audioTracks.forEach { aTrack ->
+                        AudioTrackHeaderCell(
+                            track = aTrack,
+                            canDelete = audioTracks.size > 1 && aTrack.clips.isEmpty(),
+                            onToggleMute = { onToggleAudioMute(aTrack.id) },
+                            onToggleSolo = { onToggleAudioSolo(aTrack.id) },
+                            onDelete = { onDeleteEmptyAudioTrack(aTrack.id) }
+                        )
+                        StudioHairlineHorizontal()
+                    }
                 }
             }
 
@@ -473,6 +531,36 @@ fun VideoTimelinePanel(
                                     onTrimOut = onTrimOut,
                                     onMoveClip = { clipId, newStartMs ->
                                         activeSnapGuideMs = onMoveClip(clipId, track.id, newStartMs, magneticSnap)
+                                    },
+                                    onClearSnapGuide = { activeSnapGuideMs = null }
+                                )
+                                StudioHairlineHorizontal()
+                            }
+                            // Audio Section Divider (matches left column height 20.dp)
+                            Box(
+                                modifier = Modifier
+                                    .width(laneWidthDp)
+                                    .height(20.dp)
+                                    .background(StudioTheme.PanelSurface.copy(alpha = 0.65f))
+                            )
+                            StudioHairlineHorizontal()
+                            audioTracks.forEach { aTrack ->
+                                val isMutedEff = NleTimelineEngine.effectiveAudioTrackGain(aTrack, audioTracks) <= 0.001f
+                                AudioTrackLaneRow(
+                                    track = aTrack,
+                                    isEffectivelyMuted = isMutedEff,
+                                    selectedAudioClipId = selectedAudioClipId,
+                                    activeTool = activeTool,
+                                    magneticSnap = magneticSnap,
+                                    pxPerMs = pxPerMs,
+                                    laneWidthDp = laneWidthDp,
+                                    onSelectAudioClip = onSelectAudioClip,
+                                    onSplitAudioClipAt = onSplitAudioClipAt,
+                                    onBeginEdit = onBeginTimelineEdit,
+                                    onTrimAudioIn = onTrimAudioIn,
+                                    onTrimAudioOut = onTrimAudioOut,
+                                    onMoveAudioClip = { clipId, newStartMs ->
+                                        activeSnapGuideMs = onMoveAudioClip(clipId, aTrack.id, newStartMs, magneticSnap)
                                     },
                                     onClearSnapGuide = { activeSnapGuideMs = null }
                                 )
@@ -910,6 +998,269 @@ private fun StickerClipStrip(clip: NleVisualClip) {
                     .clip(RoundedCornerShape(4.dp))
                     .background(Color.Black.copy(alpha = 0.35f))
             )
+        }
+    }
+}
+
+@Composable
+private fun AudioTrackHeaderCell(
+    track: NleAudioTrack,
+    canDelete: Boolean,
+    onToggleMute: () -> Unit,
+    onToggleSolo: () -> Unit,
+    onDelete: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(54.dp)
+            .background(StudioTheme.PanelSurface.copy(alpha = if (track.isMuted) 0.55f else 1f))
+            .padding(horizontal = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(
+                        if (track.clips.any { it.isVoiceover }) StudioTheme.AudioEmerald
+                        else StudioTheme.AudioCyan
+                    )
+            )
+            Text(
+                text = track.name,
+                color = StudioTheme.TextPrimary,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(width = 22.dp, height = 22.dp)
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(if (track.isMuted) StudioTheme.ErrorRed.copy(alpha = 0.25f) else StudioTheme.SidebarSurface)
+                    .border(1.dp, if (track.isMuted) StudioTheme.ErrorRed else StudioTheme.Hairline, RoundedCornerShape(5.dp))
+                    .clickable(onClick = onToggleMute),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("M", color = if (track.isMuted) StudioTheme.ErrorRed else StudioTheme.TextSecondary, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
+            }
+            Box(
+                modifier = Modifier
+                    .size(width = 22.dp, height = 22.dp)
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(if (track.isSolo) StudioTheme.WarnAmber.copy(alpha = 0.25f) else StudioTheme.SidebarSurface)
+                    .border(1.dp, if (track.isSolo) StudioTheme.WarnAmber else StudioTheme.Hairline, RoundedCornerShape(5.dp))
+                    .clickable(onClick = onToggleSolo),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("S", color = if (track.isSolo) StudioTheme.WarnAmber else StudioTheme.TextSecondary, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
+            }
+            if (canDelete) {
+                IconButton(onClick = onDelete, modifier = Modifier.size(22.dp)) {
+                    Icon(Icons.Default.DeleteOutline, contentDescription = "Delete Audio Track", tint = StudioTheme.ErrorRed, modifier = Modifier.size(13.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AudioTrackLaneRow(
+    track: NleAudioTrack,
+    isEffectivelyMuted: Boolean,
+    selectedAudioClipId: String?,
+    activeTool: VideoLeftTool,
+    magneticSnap: Boolean,
+    pxPerMs: Float,
+    laneWidthDp: Dp,
+    onSelectAudioClip: (String?) -> Unit,
+    onSplitAudioClipAt: (String, Long) -> Unit,
+    onBeginEdit: () -> Unit,
+    onTrimAudioIn: (String, Long) -> Unit,
+    onTrimAudioOut: (String, Long) -> Unit,
+    onMoveAudioClip: (String, Long) -> Unit,
+    onClearSnapGuide: () -> Unit
+) {
+    val density = LocalDensity.current
+    Box(
+        modifier = Modifier
+            .width(laneWidthDp)
+            .height(54.dp)
+            .background(StudioTheme.ObsidianBg.copy(alpha = if (isEffectivelyMuted) 0.45f else 0.9f))
+            .clipToBounds()
+    ) {
+        track.clips.forEach { clip ->
+            val isSelected = clip.id == selectedAudioClipId
+            val leftPx = (clip.timelineStartMs * pxPerMs).roundToInt()
+            val widthPx = (clip.durationMs * pxPerMs).roundToInt().coerceAtLeast(36)
+            val widthDp = with(density) { widthPx.toDp() }
+            val accent = if (clip.isVoiceover) StudioTheme.AudioEmerald else StudioTheme.AudioCyan
+            val bodyAlpha = if (isEffectivelyMuted) 0.10f else if (isSelected) 0.30f else 0.18f
+
+            Box(
+                modifier = Modifier
+                    .offset { IntOffset(leftPx, 4) }
+                    .width(widthDp)
+                    .height(46.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(accent.copy(alpha = bodyAlpha))
+                    .border(
+                        width = if (isSelected) 2.dp else 1.dp,
+                        color = if (isSelected) StudioTheme.CoralAccent else accent.copy(alpha = if (isEffectivelyMuted) 0.35f else 0.78f),
+                        shape = RoundedCornerShape(8.dp)
+                    )
+                    .testTag("audio_clip_${clip.id}")
+                    .pointerInput(clip.id, activeTool, pxPerMs) {
+                        detectTapGestures { localOffset ->
+                            if (activeTool == VideoLeftTool.RAZOR) {
+                                val tapMs = clip.timelineStartMs + (localOffset.x / pxPerMs).roundToLong()
+                                onSplitAudioClipAt(clip.id, tapMs)
+                            } else {
+                                onSelectAudioClip(clip.id)
+                            }
+                        }
+                    }
+                    .pointerInput(clip.id, magneticSnap, pxPerMs) {
+                        var startMsAtBegin = clip.timelineStartMs
+                        var accumDx = 0f
+                        detectDragGestures(
+                            onDragStart = {
+                                onSelectAudioClip(clip.id)
+                                onBeginEdit()
+                                startMsAtBegin = clip.timelineStartMs
+                                accumDx = 0f
+                            },
+                            onDrag = { change, dragAmount ->
+                                change.consume()
+                                accumDx += dragAmount.x
+                                val reqMs = (startMsAtBegin + (accumDx / pxPerMs).roundToLong()).coerceAtLeast(0L)
+                                onMoveAudioClip(clip.id, reqMs)
+                            },
+                            onDragEnd = { onClearSnapGuide() },
+                            onDragCancel = { onClearSnapGuide() }
+                        )
+                    }
+            ) {
+                // Waveform peak bars + fade-in / fade-out envelope ramps
+                Canvas(modifier = Modifier.fillMaxSize().padding(vertical = 4.dp)) {
+                    val w = size.width
+                    val h = size.height
+                    val midY = h / 2f
+                    val peaks = clip.waveformPeaks.ifEmpty { listOf(0.25f, 0.55f, 0.38f, 0.72f, 0.45f, 0.6f, 0.3f) }
+                    val barCount = (w / 4f).toInt().coerceIn(8, 180)
+                    val stepW = w / barCount.toFloat()
+                    val waveColor = accent.copy(alpha = if (isEffectivelyMuted) 0.35f else 0.85f)
+                    for (i in 0 until barCount) {
+                        val pIdx = ((i.toFloat() / barCount.toFloat()) * peaks.size).toInt().coerceIn(0, peaks.lastIndex)
+                        val amp = (peaks[pIdx] * clip.gain.coerceIn(0.2f, 1.5f)).coerceIn(0.08f, 1f)
+                        val barH = maxOf(2f, amp * (h - 6f))
+                        val cx = i * stepW + stepW * 0.5f
+                        drawRect(
+                            color = waveColor,
+                            topLeft = Offset(cx - maxOf(1f, stepW * 0.32f), midY - barH / 2f),
+                            size = Size(maxOf(1.5f, stepW * 0.64f), barH)
+                        )
+                    }
+                    // Fade-in ramp polygon
+                    val durMs = clip.durationMs.coerceAtLeast(1L).toFloat()
+                    if (clip.fadeInMs > 0L) {
+                        val fInW = (clip.fadeInMs / durMs).coerceIn(0f, 0.5f) * w
+                        val path = Path().apply {
+                            moveTo(0f, 0f)
+                            lineTo(fInW, 0f)
+                            lineTo(0f, h)
+                            close()
+                        }
+                        drawPath(path, Color.Black.copy(alpha = 0.42f))
+                    }
+                    // Fade-out ramp polygon
+                    if (clip.fadeOutMs > 0L) {
+                        val fOutW = (clip.fadeOutMs / durMs).coerceIn(0f, 0.5f) * w
+                        val path = Path().apply {
+                            moveTo(w - fOutW, 0f)
+                            lineTo(w, 0f)
+                            lineTo(w, h)
+                            close()
+                        }
+                        drawPath(path, Color.Black.copy(alpha = 0.42f))
+                    }
+                }
+
+                // Title + VO / Gain badge
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(horizontal = 10.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = clip.title,
+                        color = Color.White,
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(Color.Black.copy(alpha = 0.55f))
+                            .padding(horizontal = 4.dp, vertical = 1.dp)
+                    )
+                    if (clip.isVoiceover) {
+                        Text(
+                            text = "VO",
+                            color = StudioTheme.AudioEmerald,
+                            fontSize = 8.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(Color.Black.copy(alpha = 0.65f))
+                                .padding(horizontal = 4.dp, vertical = 1.dp)
+                        )
+                    }
+                    if (kotlin.math.abs(clip.gain - 1.0f) > 0.05f) {
+                        Text(
+                            text = "${(clip.gain * 100).roundToInt()}%",
+                            color = StudioTheme.WarnAmber,
+                            fontSize = 8.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(Color.Black.copy(alpha = 0.65f))
+                                .padding(horizontal = 4.dp, vertical = 1.dp)
+                        )
+                    }
+                }
+
+                if (isSelected) {
+                    PillTrimHandle(
+                        alignment = Alignment.CenterStart,
+                        clipId = clip.id,
+                        pxPerMs = pxPerMs,
+                        initialMsProvider = { clip.timelineStartMs },
+                        onBegin = onBeginEdit,
+                        onTrimMs = { newStart -> onTrimAudioIn(clip.id, newStart) }
+                    )
+                    PillTrimHandle(
+                        alignment = Alignment.CenterEnd,
+                        clipId = clip.id,
+                        pxPerMs = pxPerMs,
+                        initialMsProvider = { clip.timelineEndMs },
+                        onBegin = onBeginEdit,
+                        onTrimMs = { newEnd -> onTrimAudioOut(clip.id, newEnd) }
+                    )
+                }
+            }
         }
     }
 }

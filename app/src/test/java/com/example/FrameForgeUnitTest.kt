@@ -1667,5 +1667,306 @@ class FrameForgeUnitTest {
         assertEquals(1_500L, vm.timelinePositionMs.value)
         assertEquals(45, vm.currentFrame.value)
     }
+
+    @Test
+    fun testV3AudioTrackSerializationAndRoundTrip() {
+        val peaks = listOf(0.05f, 0.42f, 0.88f, 0.25f)
+        val audioClip = com.example.frameforge.model.NleAudioClip(
+            id = "aud_1",
+            title = "voice_take_1.wav",
+            audioUri = "file:///tmp/voice_take_1.wav",
+            timelineStartMs = 500L,
+            durationMs = 2_000L,
+            sourceStartMs = 100L,
+            sourceDurationMs = 2_400L,
+            speed = 1.25f,
+            gain = 1.4f,
+            fadeInMs = 250L,
+            fadeOutMs = 300L,
+            isVoiceover = true,
+            waveformPeaks = peaks
+        )
+        val project = com.example.frameforge.model.AnimationProject(
+            id = "proj_audio_v3",
+            name = "Audio RoundTrip",
+            projectType = com.example.frameforge.model.ProjectType.VIDEO,
+            schemaVersion = 3,
+            fps = 30,
+            totalFrames = 90,
+            audioTracks = listOf(
+                com.example.frameforge.model.NleAudioTrack(
+                    id = "track_a1",
+                    name = "A1",
+                    isMuted = false,
+                    isSolo = true,
+                    volume = 1.15f,
+                    pan = -0.35f,
+                    clips = listOf(audioClip)
+                )
+            )
+        )
+
+        val ctx = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val storage = com.example.frameforge.export.ProjectStorage(ctx)
+        val json = storage.serializeProject(project)
+        val decoded = storage.deserializeProject(json)
+
+        assertEquals(3, decoded.schemaVersion)
+        assertEquals(1, decoded.audioTracks.size)
+        val track = decoded.audioTracks.first()
+        assertEquals("A1", track.name)
+        assertTrue(track.isSolo)
+        assertFalse(track.isMuted)
+        assertEquals(1.15f, track.volume, 0.001f)
+        assertEquals(-0.35f, track.pan, 0.001f)
+        assertEquals(1, track.clips.size)
+        val c = track.clips.first()
+        assertEquals("aud_1", c.id)
+        assertEquals(500L, c.timelineStartMs)
+        assertEquals(2_000L, c.durationMs)
+        assertEquals(1.25f, c.speed, 0.001f)
+        assertEquals(1.4f, c.gain, 0.001f)
+        assertEquals(250L, c.fadeInMs)
+        assertEquals(300L, c.fadeOutMs)
+        assertTrue(c.isVoiceover)
+        assertEquals(peaks.size, c.waveformPeaks.size)
+        assertEquals(0.88f, c.waveformPeaks[2], 0.001f)
+    }
+
+    @Test
+    fun testNleAudioTimelineSplitTrimMagneticSnapAndSoloMute() {
+        var proj = com.example.frameforge.model.AnimationProject(
+            projectType = com.example.frameforge.model.ProjectType.VIDEO,
+            schemaVersion = 3,
+            fps = 30,
+            totalFrames = 90,
+            videoTracks = listOf(
+                com.example.frameforge.model.NleVideoTrack(
+                    id = "track_v1",
+                    name = "V1",
+                    clips = listOf(
+                        com.example.frameforge.model.NleVisualClip(
+                            id = "vid_anchor",
+                            timelineStartMs = 3_000L,
+                            durationMs = 1_000L,
+                            sourceDurationMs = 1_000L
+                        )
+                    )
+                )
+            ),
+            audioTracks = listOf(
+                com.example.frameforge.model.NleAudioTrack(id = "track_a1", name = "A1", volume = 0.8f)
+            )
+        )
+
+        proj = com.example.frameforge.model.NleTimelineEngine.addAudioTrack(proj)
+        assertEquals(2, proj.audioTracks.size)
+        assertEquals("A2", proj.audioTracks[1].name)
+
+        val clip = com.example.frameforge.model.NleAudioClip(
+            id = "aud_main",
+            title = "score.mp3",
+            audioUri = "file:///tmp/score.mp3",
+            timelineStartMs = 0L,
+            durationMs = 2_000L,
+            sourceStartMs = 0L,
+            sourceDurationMs = 2_000L
+        )
+        proj = com.example.frameforge.model.NleTimelineEngine.appendAudioClip(proj, "track_a1", clip)
+
+        // Split at 800 ms
+        val (splitProj, secondId) = com.example.frameforge.model.NleTimelineEngine.splitAudioClipAt(proj, "aud_main", 800L)
+        assertNotNull(secondId)
+        val a1AfterSplit = splitProj.audioTracks.first().clips
+        assertEquals(2, a1AfterSplit.size)
+        assertEquals(800L, a1AfterSplit[0].durationMs)
+        assertEquals(800L, a1AfterSplit[1].timelineStartMs)
+        assertEquals(1_200L, a1AfterSplit[1].durationMs)
+        assertEquals(800L, a1AfterSplit[1].sourceStartMs)
+
+        // Trim second clip in to 1_000 ms, then move onto A2 near video anchor (3_000 ms) with magnetic snap
+        val trimmed = com.example.frameforge.model.NleTimelineEngine.trimAudioClipIn(splitProj, secondId!!, 1_000L)
+        val a1Trimmed = trimmed.audioTracks.first().clips[1]
+        assertEquals(1_000L, a1Trimmed.timelineStartMs)
+        assertEquals(1_000L, a1Trimmed.durationMs)
+        assertEquals(1_000L, a1Trimmed.sourceStartMs)
+
+        val a2Id = trimmed.audioTracks[1].id
+        val (movedProj, guideMs) = com.example.frameforge.model.NleTimelineEngine.moveAudioClip(
+            project = trimmed,
+            clipId = secondId,
+            targetTrackId = a2Id,
+            requestedStartMs = 2_910L,
+            magneticSnap = true,
+            playheadMs = 0L
+        )
+        assertEquals(3_000L, guideMs)
+        assertEquals(3_000L, movedProj.audioTracks[1].clips.first().timelineStartMs)
+
+        // Solo & Mute gain evaluation
+        val mutedProj = com.example.frameforge.model.NleTimelineEngine.toggleAudioTrackMute(movedProj, "track_a1")
+        assertEquals(
+            0f,
+            com.example.frameforge.model.NleTimelineEngine.effectiveAudioTrackGain(
+                mutedProj.audioTracks[0],
+                mutedProj.audioTracks
+            ),
+            0.001f
+        )
+        val soloA2 = com.example.frameforge.model.NleTimelineEngine.toggleAudioTrackSolo(mutedProj, a2Id)
+        assertEquals(
+            1.0f,
+            com.example.frameforge.model.NleTimelineEngine.effectiveAudioTrackGain(
+                soloA2.audioTracks[1],
+                soloA2.audioTracks
+            ),
+            0.001f
+        )
+    }
+
+    @Test
+    fun testAudioDspWavHeaderWaveformGainFadeAndMeterBallistics() {
+        val tempWav = java.io.File.createTempFile("ff_silence_", ".wav")
+        try {
+            com.example.frameforge.audio.WavHeader.writeSilenceWav(
+                targetFile = tempWav,
+                durationMs = 500L,
+                sampleRate = 44100,
+                channels = 2
+            )
+            // Verify RIFF/WAVE header + size patching
+            val raf = java.io.RandomAccessFile(tempWav, "rw")
+            raf.use { f ->
+                val hdr = ByteArray(com.example.frameforge.audio.WavHeader.HEADER_BYTES)
+                f.readFully(hdr)
+                assertEquals("RIFF", String(hdr, 0, 4))
+                assertEquals("WAVE", String(hdr, 8, 4))
+                val expectedDataBytes = 22050 * 2 * 2
+                assertEquals(44L + expectedDataBytes, tempWav.length())
+                com.example.frameforge.audio.WavHeader.patchSizes(f, 1234)
+                f.seek(4)
+                val b = ByteArray(4)
+                f.readFully(b)
+                val riffSize = (b[0].toInt() and 0xFF) or ((b[1].toInt() and 0xFF) shl 8) or
+                    ((b[2].toInt() and 0xFF) shl 16) or ((b[3].toInt() and 0xFF) shl 24)
+                assertEquals(36 + 1234, riffSize)
+            }
+        } finally {
+            tempWav.delete()
+        }
+
+        // WaveformPeaks.fromPcm
+        val pcm = ShortArray(40) { idx ->
+            when {
+                idx < 10 -> 0
+                idx < 20 -> 16384
+                idx < 30 -> (-32768).toShort()
+                else -> 8192
+            }
+        }
+        val peaks = com.example.frameforge.audio.WaveformPeaks.fromPcm(pcm, channels = 1, count = 4)
+        assertEquals(4, peaks.size)
+        assertEquals(0f, peaks[0], 0.001f)
+        assertEquals(0.5f, peaks[1], 0.01f)
+        assertEquals(1.0f, peaks[2], 0.001f)
+        assertEquals(0.25f, peaks[3], 0.01f)
+
+        // GainFadeAudioProcessor constant-power curve & queueInput scaling
+        val envStart = com.example.frameforge.audio.GainFadeAudioProcessor.computeEnvelopeGain(0L, 1_000L, 200L, 200L)
+        val envMidFade = com.example.frameforge.audio.GainFadeAudioProcessor.computeEnvelopeGain(100L, 1_000L, 200L, 200L)
+        val envFlat = com.example.frameforge.audio.GainFadeAudioProcessor.computeEnvelopeGain(500L, 1_000L, 200L, 200L)
+        val envEnd = com.example.frameforge.audio.GainFadeAudioProcessor.computeEnvelopeGain(1_000L, 1_000L, 200L, 200L)
+        assertEquals(0f, envStart, 0.001f)
+        assertEquals(kotlin.math.sin(kotlin.math.PI / 4.0).toFloat(), envMidFade, 0.01f)
+        assertEquals(1.0f, envFlat, 0.001f)
+        assertEquals(0f, envEnd, 0.001f)
+
+        val proc = com.example.frameforge.audio.GainFadeAudioProcessor(
+            clipDurationMs = 1_000L,
+            clipGain = 0.5f,
+            trackVolume = 1.0f,
+            fadeInMs = 0L,
+            fadeOutMs = 0L,
+            pan = 0.0f
+        )
+        val fmt = androidx.media3.common.audio.AudioProcessor.AudioFormat(44100, 2, androidx.media3.common.C.ENCODING_PCM_16BIT)
+        proc.configure(fmt)
+        proc.flush()
+        val inBuf = java.nio.ByteBuffer.allocateDirect(8).order(java.nio.ByteOrder.nativeOrder())
+        inBuf.putShort(20000)
+        inBuf.putShort(-10000)
+        inBuf.putShort(12000)
+        inBuf.putShort(0)
+        inBuf.flip()
+        proc.queueInput(inBuf)
+        val outBuf = proc.output.order(java.nio.ByteOrder.nativeOrder())
+        assertEquals(10000, outBuf.short.toInt())
+        assertEquals(-5000, outBuf.short.toInt())
+
+        // MeterBallistics attack, hold, release, and clip lamp
+        val meter = com.example.frameforge.audio.MeterBallistics()
+        meter.update(peak = 1.0f, dtSec = 0.016)
+        assertTrue(meter.clipped)
+        assertEquals(0.0, meter.db, 0.2)
+        meter.update(peak = 0.0f, dtSec = 0.5)
+        assertTrue(meter.db < -10.0)
+        assertEquals(0.0, meter.holdDb, 0.2) // 1.5s hold still active
+        assertTrue(meter.clipped) // 2.0s clip lamp still active
+        meter.update(peak = 0.0f, dtSec = 2.0)
+        assertFalse(meter.clipped)
+    }
+
+    @Test
+    fun testViewModelAudioActionsAndExportRouterAudioRouting() {
+        val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.app.Application>()
+        val vm = com.example.frameforge.viewmodel.StudioViewModel(app)
+        vm.createNewProject(
+            name = "Audio Timeline Edit",
+            width = 1920,
+            height = 1080,
+            fps = 30,
+            totalFrames = 90,
+            projectType = com.example.frameforge.model.ProjectType.VIDEO
+        )
+        assertEquals(1, vm.project.value.audioTracks.size)
+        assertEquals("A1", vm.project.value.audioTracks.first().name)
+
+        vm.addNleAudioTrack()
+        assertEquals(2, vm.project.value.audioTracks.size)
+        val a2 = vm.project.value.audioTracks[1]
+        vm.setAudioTrackVolume(a2.id, 1.35f)
+        vm.setAudioTrackPan(a2.id, -0.45f)
+        vm.toggleAudioSolo(a2.id)
+        val updatedA2 = vm.project.value.audioTracks[1]
+        assertEquals(1.35f, updatedA2.volume, 0.01f)
+        assertEquals(-0.45f, updatedA2.pan, 0.01f)
+        assertTrue(updatedA2.isSolo)
+
+        val clip = com.example.frameforge.model.NleAudioClip(
+            id = "aud_test_1",
+            title = "Voiceover.wav",
+            audioUri = "file:///tmp/vo.wav",
+            timelineStartMs = 250L,
+            durationMs = 2_000L,
+            sourceStartMs = 100L,
+            sourceDurationMs = 3_000L,
+            speed = 1.5f,
+            fadeInMs = 150L,
+            fadeOutMs = 200L,
+            isVoiceover = true
+        )
+        assertEquals(
+            1_000L,
+            com.example.frameforge.media.MultiTrackPreviewController.computeAudioSourceTimeMs(clip, 850L)
+        )
+
+        val withClip = com.example.frameforge.model.NleTimelineEngine.appendAudioClip(vm.project.value, a2.id, clip)
+        assertTrue(
+            com.example.frameforge.media.ExportRouter.shouldUseMedia3VideoExport(
+                project = withClip,
+                useMedia3Export = true
+            )
+        )
+    }
 }
 

@@ -14,9 +14,19 @@ import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
+import com.example.frameforge.audio.AudioMeters
+import com.example.frameforge.audio.GainFadeAudioProcessor
+import com.example.frameforge.audio.LiveMixAudioProcessor
+import com.example.frameforge.audio.MeterForwardingAudioSink
 import com.example.frameforge.log.AppLogger
+import com.example.frameforge.model.NleAudioClip
+import com.example.frameforge.model.NleAudioTrack
+import com.example.frameforge.model.NleTimelineEngine
 import com.example.frameforge.model.NleVideoTrack
 import com.example.frameforge.model.NleVisualClip
 import com.example.frameforge.model.VisualClipKind
@@ -70,7 +80,19 @@ class MultiTrackPreviewController(
         var isFrozenError: Boolean = false
     }
 
+    private class AudioDecoderSlot(val trackId: String) {
+        var player: ExoPlayer? = null
+        val mixProcessor = LiveMixAudioProcessor()
+        var activeClip: NleAudioClip? = null
+        var loadedUri: String? = null
+        var loadedClipId: String? = null
+        var lastSpeed: Float = 1.0f
+        var lastSeekMs: Long = -1L
+        var isErrored: Boolean = false
+    }
+
     private val slots = LinkedHashMap<String, DecoderSlot>()
+    private val audioSlots = LinkedHashMap<String, AudioDecoderSlot>()
     private val _slotStates = MutableStateFlow<Map<String, TrackRenderSlotState>>(emptyMap())
     val slotStates: StateFlow<Map<String, TrackRenderSlotState>> = _slotStates.asStateFlow()
 
@@ -129,8 +151,10 @@ class MultiTrackPreviewController(
         context: Context,
         tracks: List<NleVideoTrack>,
         timelineMs: Long,
-        isPlaying: Boolean
+        isPlaying: Boolean,
+        audioTracks: List<NleAudioTrack> = emptyList()
     ) {
+        AudioMeters.setPlaying(isPlaying)
         val visibleTracks = tracks.filter { it.isVisible }.sortedBy { it.zOrder }
         val activeVideoEntries = visibleTracks.mapNotNull { track ->
             val clip = track.clips
@@ -201,6 +225,37 @@ class MultiTrackPreviewController(
             )
         }
 
+        // Synchronize audible A1..An audio tracks on Media3 single clock
+        val activeAudioEntries = audioTracks
+            .take(NleTimelineEngine.MAX_AUDIO_TRACKS)
+            .mapNotNull { aTrack ->
+                val aClip = aTrack.clips
+                    .filter { it.audioUri.isNotBlank() }
+                    .firstOrNull { timelineMs in it.timelineStartMs until it.timelineEndMs }
+                aClip?.let { aTrack to it }
+            }
+        val activeAudioTrackIds = activeAudioEntries.map { it.first.id }.toSet()
+        audioSlots.keys.filter { it !in activeAudioTrackIds }.forEach { staleId ->
+            releaseAudioSlotPlayer(staleId)
+        }
+        activeAudioEntries.forEach { (aTrack, aClip) ->
+            val aSlot = audioSlots.getOrPut(aTrack.id) { AudioDecoderSlot(aTrack.id) }
+            aSlot.activeClip = aClip
+            syncAudioSlot(
+                context = context,
+                slot = aSlot,
+                track = aTrack,
+                allTracks = audioTracks,
+                clip = aClip,
+                timelineMs = timelineMs,
+                isPlaying = isPlaying,
+                isMasterClock = liveTracks.isEmpty() && aTrack.id == activeAudioEntries.firstOrNull()?.first?.id
+            )
+            if (aSlot.isErrored) {
+                warnings += "${aTrack.name} audio unavailable"
+            }
+        }
+
         if (isPlaying && liveTracks.isNotEmpty()) {
             val masterEntry = liveTracks.first()
             val masterSlot = slots[masterEntry.first.id]
@@ -211,6 +266,20 @@ class MultiTrackPreviewController(
                     .roundToLong()
                     .coerceIn(0L, masterEntry.second.durationMs)
                 _masterClockPositionMs.value = masterEntry.second.timelineStartMs + offsetInClipMs
+            } else {
+                _masterClockPositionMs.value = null
+            }
+        } else if (isPlaying && activeAudioEntries.isNotEmpty()) {
+            // Fallback master clock on A1 when V1 has no active video clip at timelineMs
+            val masterAudio = activeAudioEntries.first()
+            val aSlot = audioSlots[masterAudio.first.id]
+            val p = aSlot?.player
+            if (p != null && p.playbackState == Player.STATE_READY) {
+                val srcPosMs = p.currentPosition.coerceAtLeast(0L)
+                val offsetInClipMs = ((srcPosMs - masterAudio.second.sourceStartMs) / masterAudio.second.speed.coerceIn(0.25f, 4f))
+                    .roundToLong()
+                    .coerceIn(0L, masterAudio.second.durationMs)
+                _masterClockPositionMs.value = masterAudio.second.timelineStartMs + offsetInClipMs
             } else {
                 _masterClockPositionMs.value = null
             }
@@ -307,6 +376,37 @@ class MultiTrackPreviewController(
             p.seekTo(targetMs)
             slot.lastSeekMs = targetMs
         }
+        audioSlots.values.forEach { aSlot ->
+            val aClip = aSlot.activeClip ?: return@forEach
+            val p = aSlot.player ?: return@forEach
+            if (aSlot.isErrored) return@forEach
+            val targetMs = computeAudioSourceTimeMs(aClip, timelineMs)
+            p.setSeekParameters(if (exact) SeekParameters.EXACT else SeekParameters.CLOSEST_SYNC)
+            p.seekTo(targetMs)
+            aSlot.lastSeekMs = targetMs
+        }
+    }
+
+    private fun buildMeteredRenderersFactory(
+        context: Context,
+        mixProcessor: LiveMixAudioProcessor?
+    ): DefaultRenderersFactory {
+        val appCtx = context.applicationContext
+        return object : DefaultRenderersFactory(appCtx) {
+            override fun buildAudioSink(
+                sinkContext: Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean
+            ): AudioSink {
+                val builder = DefaultAudioSink.Builder(sinkContext)
+                    .setEnableFloatOutput(enableFloatOutput)
+                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                if (mixProcessor != null) {
+                    builder.setAudioProcessors(arrayOf(mixProcessor))
+                }
+                return MeterForwardingAudioSink(builder.build())
+            }
+        }
     }
 
     private fun ensureSlotPlayer(
@@ -319,7 +419,7 @@ class MultiTrackPreviewController(
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(1000, maxBuf, 200, 400)
             .build()
-        val created = ExoPlayer.Builder(context.applicationContext)
+        val created = ExoPlayer.Builder(context.applicationContext, buildMeteredRenderersFactory(context, null))
             .setLoadControl(loadControl)
             .build()
         created.repeatMode = Player.REPEAT_MODE_OFF
@@ -376,6 +476,107 @@ class MultiTrackPreviewController(
         slot.lastValidBitmap = bmp
     }
 
+    private fun syncAudioSlot(
+        context: Context,
+        slot: AudioDecoderSlot,
+        track: NleAudioTrack,
+        allTracks: List<NleAudioTrack>,
+        clip: NleAudioClip,
+        timelineMs: Long,
+        isPlaying: Boolean,
+        isMasterClock: Boolean
+    ) {
+        val uri = clip.audioUri.takeIf { it.isNotBlank() } ?: return
+        if (slot.isErrored && slot.loadedUri == uri) return
+
+        val exo = ensureAudioSlotPlayer(context, slot)
+        val trackGain = NleTimelineEngine.effectiveAudioTrackGain(track, allTracks)
+        val localMs = (timelineMs - clip.timelineStartMs).coerceIn(0L, clip.durationMs)
+        val env = GainFadeAudioProcessor.computeEnvelopeGain(
+            localMs = localMs,
+            clipDurationMs = clip.durationMs,
+            fadeInMs = clip.fadeInMs,
+            fadeOutMs = clip.fadeOutMs
+        )
+        val effectiveGain = (trackGain * clip.gain * env).coerceIn(0f, 2f)
+        slot.mixProcessor.gain = effectiveGain
+        slot.mixProcessor.pan = track.pan.coerceIn(-1f, 1f)
+        exo.volume = if (effectiveGain <= 0.0001f) 0f else 1f
+
+        val targetSourceMs = computeAudioSourceTimeMs(clip, timelineMs)
+        val speed = clip.speed.coerceIn(0.25f, 4f)
+        val uriChanged = slot.loadedUri != uri
+        val clipChanged = !uriChanged && slot.loadedClipId != clip.id
+
+        if (uriChanged) {
+            slot.loadedUri = uri
+            slot.loadedClipId = clip.id
+            slot.isErrored = false
+            slot.lastSeekMs = targetSourceMs
+            slot.lastSpeed = speed
+            exo.setMediaItem(MediaItem.fromUri(toPlayableUri(uri)))
+            exo.playbackParameters = PlaybackParameters(speed)
+            exo.seekTo(targetSourceMs)
+            exo.prepare()
+        } else {
+            slot.loadedClipId = clip.id
+            if (abs(slot.lastSpeed - speed) > 0.01f) {
+                slot.lastSpeed = speed
+                exo.playbackParameters = PlaybackParameters(speed)
+            }
+        }
+
+        if (isPlaying) {
+            scrubScheduler.cancelAll()
+            val curPos = exo.currentPosition
+            val drift = abs(curPos - targetSourceMs)
+            val needsSeek = !lastPlayState || clipChanged || (!isMasterClock && drift > 45L) || (isMasterClock && drift > 280L)
+            if (!uriChanged && needsSeek) {
+                exo.setSeekParameters(SeekParameters.CLOSEST_SYNC)
+                exo.seekTo(targetSourceMs)
+                slot.lastSeekMs = targetSourceMs
+            }
+            if (!exo.playWhenReady) exo.playWhenReady = true
+        } else {
+            if (exo.playWhenReady) exo.playWhenReady = false
+            if (!uriChanged && targetSourceMs != slot.lastSeekMs) {
+                slot.lastSeekMs = targetSourceMs
+                scrubScheduler.scheduleSeek(timelineMs)
+            }
+        }
+    }
+
+    private fun ensureAudioSlotPlayer(
+        context: Context,
+        slot: AudioDecoderSlot
+    ): ExoPlayer {
+        slot.player?.let { return it }
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(800, 4000, 150, 300)
+            .build()
+        val created = ExoPlayer.Builder(
+            context.applicationContext,
+            buildMeteredRenderersFactory(context, slot.mixProcessor)
+        )
+            .setLoadControl(loadControl)
+            .build()
+        created.repeatMode = Player.REPEAT_MODE_OFF
+        created.addListener(object : Player.Listener {
+            override fun onPlayerError(error: PlaybackException) {
+                AppLogger.e("MULTI_PREVIEW", "Audio slot error on ${slot.trackId}: ${error.errorCodeName}", error)
+                slot.isErrored = true
+            }
+        })
+        slot.player = created
+        return created
+    }
+
+    private fun releaseAudioSlotPlayer(trackId: String) {
+        val slot = audioSlots.remove(trackId) ?: return
+        slot.player?.release()
+        slot.player = null
+    }
+
     private fun releaseSlotPlayer(trackId: String) {
         val slot = slots.remove(trackId) ?: return
         slot.textureRef?.get()?.let { tv -> slot.player?.clearVideoTextureView(tv) }
@@ -386,6 +587,8 @@ class MultiTrackPreviewController(
     fun releaseAll() {
         scrubScheduler.cancelAll()
         slots.keys.toList().forEach { releaseSlotPlayer(it) }
+        audioSlots.keys.toList().forEach { releaseAudioSlotPlayer(it) }
+        AudioMeters.clear()
         _slotStates.value = emptyMap()
         _decoderWarning.value = null
         _masterClockPositionMs.value = null
@@ -393,6 +596,13 @@ class MultiTrackPreviewController(
 
     companion object {
         fun computeSourceTimeMs(clip: NleVisualClip, timelineMs: Long): Long {
+            val offsetMs = (timelineMs - clip.timelineStartMs).coerceIn(0L, clip.durationMs.coerceAtLeast(1L))
+            val rawMs = clip.sourceStartMs + (offsetMs * clip.speed.coerceIn(0.25f, 4f)).roundToLong()
+            val maxSrc = clip.sourceDurationMs.takeIf { it > 50L } ?: Long.MAX_VALUE
+            return rawMs.coerceIn(0L, maxSrc)
+        }
+
+        fun computeAudioSourceTimeMs(clip: NleAudioClip, timelineMs: Long): Long {
             val offsetMs = (timelineMs - clip.timelineStartMs).coerceIn(0L, clip.durationMs.coerceAtLeast(1L))
             val rawMs = clip.sourceStartMs + (offsetMs * clip.speed.coerceIn(0.25f, 4f)).roundToLong()
             val maxSrc = clip.sourceDurationMs.takeIf { it > 50L } ?: Long.MAX_VALUE

@@ -33,10 +33,14 @@ import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
+import com.example.frameforge.audio.GainFadeAudioProcessor
+import com.example.frameforge.audio.WavHeader
 import com.example.frameforge.cinema.ColorGradingState
 import com.example.frameforge.log.AppLogger
 import com.example.frameforge.model.A2VideoClip
 import com.example.frameforge.model.AnimationProject
+import com.example.frameforge.model.NleAudioClip
+import com.example.frameforge.model.NleTimelineEngine
 import com.example.frameforge.model.NleTransform
 import com.example.frameforge.model.NleVideoTrack
 import com.example.frameforge.model.NleVisualClip
@@ -117,7 +121,17 @@ object Media3ExportEngine {
             t.clips.any { it.kind == VisualClipKind.VIDEO && !it.sourceUri.isNullOrBlank() }
         }
         val legacyClips = project.videoTrack.clips.filter { it.isCustomVideo && !it.videoUri.isNullOrBlank() }
-        if (nleVideoTracks.isEmpty() && legacyClips.isEmpty()) return false
+        val allAudioTracks = project.resolvedAudioTracks()
+        val audibleAudioTracks = allAudioTracks.filter { t ->
+            NleTimelineEngine.effectiveAudioTrackGain(t, allAudioTracks) > 0.0001f &&
+                t.clips.any { it.audioUri.isNotBlank() }
+        }
+        val hasPersistedStickers = resolvedTracks.any { t ->
+            t.clips.any { it.kind == VisualClipKind.DRAWING_STICKER && !it.sourceUri.isNullOrBlank() }
+        }
+        if (nleVideoTracks.isEmpty() && legacyClips.isEmpty() && audibleAudioTracks.isEmpty() && !hasPersistedStickers) {
+            return false
+        }
 
         val exportFps = resolveVideoProjectOutputFps(
             projectFps = project.fps,
@@ -132,6 +146,7 @@ object Media3ExportEngine {
 
         val allocatedBitmaps = mutableListOf<Bitmap>()
         var bgSwatchFile: File? = null
+        var silenceUnitFile: File? = null
         try {
             if (outputFile.exists()) outputFile.delete()
             outputFile.parentFile?.mkdirs()
@@ -224,7 +239,7 @@ object Media3ExportEngine {
                     sequences += EditedMediaItemSequence.Builder(trackSet).addItems(items).build()
                     trackTransforms += track to sortedClips.firstOrNull()
                 }
-            } else {
+            } else if (legacyClips.isNotEmpty()) {
                 val specs = computeVideoClipSpecs(legacyClips, totalTimelineMs)
                 if (specs.isEmpty()) return false
                 val editedItems = specs.map { spec ->
@@ -239,10 +254,49 @@ object Media3ExportEngine {
                 sequences += EditedMediaItemSequence.Builder(
                     setOf(androidx.media3.common.C.TRACK_TYPE_AUDIO, androidx.media3.common.C.TRACK_TYPE_VIDEO)
                 ).addItems(editedItems).build()
+            } else {
+                val swatch = bgSwatchFile ?: writeSolidBgSwatchPng(context, bgColorInt).also { bgSwatchFile = it }
+                val fillItem = buildBackgroundFillItem(swatch, totalTimelineMs.coerceAtLeast(500L), exportFps)
+                sequences += EditedMediaItemSequence.Builder(
+                    setOf(androidx.media3.common.C.TRACK_TYPE_VIDEO)
+                ).addItem(fillItem).build()
+            }
+
+            // Append multi-track audio stems (A1..An) with silence gap padding & Gain/Fade/Pan DSP
+            audibleAudioTracks.forEach { audioTrack ->
+                val trackVol = NleTimelineEngine.effectiveAudioTrackGain(audioTrack, allAudioTracks)
+                val audioItems = mutableListOf<EditedMediaItem>()
+                var coveredMs = 0L
+                val sortedAudio = audioTrack.clips
+                    .filter { it.audioUri.isNotBlank() }
+                    .sortedBy { it.timelineStartMs }
+
+                for (aClip in sortedAudio) {
+                    val gapMs = (aClip.timelineStartMs - coveredMs).coerceAtLeast(0L)
+                    if (gapMs >= 40L) {
+                        val unitFile = silenceUnitFile ?: WavHeader.writeSilenceWav(
+                            targetFile = File(context.cacheDir, "ff_silence_unit_${System.currentTimeMillis()}.wav"),
+                            durationMs = 1_000L,
+                            sampleRate = 44100,
+                            channels = 2
+                        ).also { silenceUnitFile = it }
+                        appendSilenceGapItems(audioItems, unitFile, gapMs)
+                        coveredMs += gapMs
+                    }
+                    val (item, expectedOutMs) = buildAudioEditedMediaItem(aClip, trackVol, audioTrack.pan)
+                    audioItems += item
+                    coveredMs += expectedOutMs
+                }
+
+                if (audioItems.isNotEmpty()) {
+                    sequences += EditedMediaItemSequence.Builder(
+                        setOf(androidx.media3.common.C.TRACK_TYPE_AUDIO)
+                    ).addItems(audioItems).build()
+                }
             }
 
             val compositionBuilder = Composition.Builder(sequences)
-            if (sequences.size > 1) {
+            if (trackTransforms.size > 1) {
                 compositionBuilder.setVideoCompositorSettings(object : VideoCompositorSettings {
                     override fun getOutputSize(inputSizes: MutableList<androidx.media3.common.util.Size>): androidx.media3.common.util.Size {
                         return androidx.media3.common.util.Size(outW, outH)
@@ -282,7 +336,81 @@ object Media3ExportEngine {
                 if (!bmp.isRecycled) bmp.recycle()
             }
             bgSwatchFile?.let { file -> runCatching { file.delete() } }
+            silenceUnitFile?.let { file -> runCatching { file.delete() } }
         }
+    }
+
+    private fun appendSilenceGapItems(
+        outItems: MutableList<EditedMediaItem>,
+        silenceUnitFile: File,
+        gapMs: Long
+    ) {
+        var rem = gapMs.coerceAtLeast(40L)
+        val uri = Uri.fromFile(silenceUnitFile)
+        while (rem > 0L) {
+            val chunkMs = minOf(rem, 1_000L)
+            val mBuilder = MediaItem.Builder().setUri(uri)
+            if (chunkMs < 1_000L) {
+                mBuilder.setClippingConfiguration(
+                    MediaItem.ClippingConfiguration.Builder()
+                        .setStartPositionMs(0L)
+                        .setEndPositionMs(chunkMs.coerceAtLeast(40L))
+                        .build()
+                )
+            }
+            val silentProc = GainFadeAudioProcessor(
+                clipDurationMs = chunkMs,
+                clipGain = 0f,
+                trackVolume = 0f
+            )
+            outItems += EditedMediaItem.Builder(mBuilder.build())
+                .setRemoveVideo(true)
+                .setEffects(Effects(listOf(silentProc), emptyList()))
+                .build()
+            rem -= chunkMs
+        }
+    }
+
+    private fun buildAudioEditedMediaItem(
+        clip: NleAudioClip,
+        trackVolume: Float,
+        trackPan: Float
+    ): Pair<EditedMediaItem, Long> {
+        val safeSpeed = clip.speed.coerceIn(0.25f, 4.0f)
+        val startMs = clip.sourceStartMs.coerceAtLeast(0L)
+        val desiredSrcSpanMs = (clip.durationMs.coerceAtLeast(100L) * safeSpeed).roundToLong().coerceAtLeast(50L)
+        val availSrcSpanMs = if (clip.sourceDurationMs > startMs + 50L) {
+            clip.sourceDurationMs - startMs
+        } else {
+            desiredSrcSpanMs
+        }
+        val actualSrcSpanMs = minOf(desiredSrcSpanMs, availSrcSpanMs).coerceAtLeast(50L)
+        val expectedOutputMs = (actualSrcSpanMs / safeSpeed).roundToLong().coerceAtLeast(50L)
+        val clipEndMs = startMs + actualSrcSpanMs
+
+        val mBuilder = MediaItem.Builder()
+            .setUri(toPlayableUri(clip.audioUri))
+            .setClippingConfiguration(
+                MediaItem.ClippingConfiguration.Builder()
+                    .setStartPositionMs(startMs)
+                    .setEndPositionMs(clipEndMs)
+                    .build()
+            )
+        val proc = GainFadeAudioProcessor(
+            clipDurationMs = expectedOutputMs,
+            clipGain = clip.gain,
+            trackVolume = trackVolume,
+            fadeInMs = clip.fadeInMs,
+            fadeOutMs = clip.fadeOutMs,
+            pan = trackPan
+        )
+        val itemBuilder = EditedMediaItem.Builder(mBuilder.build())
+            .setRemoveVideo(true)
+            .setEffects(Effects(listOf(proc), emptyList()))
+        if (abs(safeSpeed - 1.0f) > 0.01f) {
+            itemBuilder.setSpeed(SpeedParameters(constantSpeedProvider(safeSpeed), /* shouldMaintainPitch = */ true))
+        }
+        return itemBuilder.build() to expectedOutputMs
     }
 
     internal fun nleClipToExportSpec(clip: NleVisualClip): VideoClipExportSpec {

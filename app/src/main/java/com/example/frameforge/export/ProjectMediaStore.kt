@@ -96,6 +96,40 @@ object ProjectMediaStore {
         }
     }
 
+    fun persistImportedAudio(
+        context: Context,
+        projectId: String,
+        sourceUri: Uri,
+        displayName: String
+    ): File? {
+        val dir = projectMediaDir(context, projectId)
+        val ext = displayName.substringAfterLast('.', "mp3")
+            .lowercase()
+            .filter { it.isLetterOrDigit() }
+            .ifBlank { "mp3" }
+        val base = sanitizeSegment(displayName.substringBeforeLast('.').ifBlank { "audio" }).take(28)
+        val outFile = File(dir, "aud_${base}_${System.currentTimeMillis()}.$ext")
+        return try {
+            context.contentResolver.openInputStream(sourceUri)?.use { input ->
+                FileOutputStream(outFile).use { output ->
+                    input.copyTo(output)
+                }
+            } ?: return null
+            if (outFile.exists() && outFile.length() > 0L) outFile else {
+                outFile.delete()
+                null
+            }
+        } catch (_: Throwable) {
+            outFile.delete()
+            null
+        }
+    }
+
+    fun createVoiceoverWavFile(context: Context, projectId: String): File {
+        val dir = projectMediaDir(context, projectId)
+        return File(dir, "vo_${System.currentTimeMillis()}.wav")
+    }
+
     fun deleteProjectMedia(context: Context, projectId: String): Boolean {
         val safeId = sanitizeSegment(projectId.ifBlank { "default" })
         val dir = File(File(context.filesDir, MEDIA_ROOT), safeId)

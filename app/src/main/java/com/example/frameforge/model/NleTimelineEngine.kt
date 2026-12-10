@@ -12,6 +12,7 @@ import kotlin.math.roundToLong
 object NleTimelineEngine {
 
     const val MAX_VIDEO_TRACKS = 6
+    const val MAX_AUDIO_TRACKS = 6
     const val MIN_CLIP_DURATION_MS = 200L
 
     fun ensureBaseTrack(project: AnimationProject): AnimationProject {
@@ -423,6 +424,336 @@ object NleTimelineEngine {
             totalFrames = neededFrames,
             videoTracks = tracks,
             videoTrack = syncedLegacy,
+            updatedAt = System.currentTimeMillis()
+        )
+    }
+
+    // --- MULTI-TRACK AUDIO ENGINE (A1..An, UI-2B) ---
+
+    fun ensureAudioBaseTrack(project: AnimationProject): AnimationProject {
+        val current = project.audioTracks.ifEmpty {
+            listOf(NleAudioTrack(id = "track_a1", name = "A1"))
+        }
+        return finalizeAudioMutation(project, current)
+    }
+
+    fun addAudioTrack(project: AnimationProject): AnimationProject {
+        val current = ensureAudioBaseTrack(project).audioTracks
+        if (current.size >= MAX_AUDIO_TRACKS) return project
+        val num = current.size + 1
+        val newTrack = NleAudioTrack(
+            id = "track_a${num}_${System.currentTimeMillis() % 10000}",
+            name = "A$num"
+        )
+        return finalizeAudioMutation(project, current + newTrack)
+    }
+
+    fun toggleAudioTrackMute(project: AnimationProject, trackId: String): AnimationProject {
+        val tracks = ensureAudioBaseTrack(project).audioTracks.map { t ->
+            if (t.id == trackId) t.copy(isMuted = !t.isMuted) else t
+        }
+        return finalizeAudioMutation(project, tracks)
+    }
+
+    fun toggleAudioTrackSolo(project: AnimationProject, trackId: String): AnimationProject {
+        val tracks = ensureAudioBaseTrack(project).audioTracks.map { t ->
+            if (t.id == trackId) t.copy(isSolo = !t.isSolo) else t
+        }
+        return finalizeAudioMutation(project, tracks)
+    }
+
+    fun setAudioTrackVolume(project: AnimationProject, trackId: String, volume: Float): AnimationProject {
+        val clamped = volume.coerceIn(0f, 2f)
+        val tracks = ensureAudioBaseTrack(project).audioTracks.map { t ->
+            if (t.id == trackId) t.copy(volume = clamped) else t
+        }
+        return finalizeAudioMutation(project, tracks)
+    }
+
+    fun setAudioTrackPan(project: AnimationProject, trackId: String, pan: Float): AnimationProject {
+        val clamped = pan.coerceIn(-1f, 1f)
+        val tracks = ensureAudioBaseTrack(project).audioTracks.map { t ->
+            if (t.id == trackId) t.copy(pan = clamped) else t
+        }
+        return finalizeAudioMutation(project, tracks)
+    }
+
+    fun deleteEmptyAudioTrack(project: AnimationProject, trackId: String): AnimationProject {
+        val tracks = ensureAudioBaseTrack(project).audioTracks
+        if (tracks.size <= 1) return project
+        val target = tracks.find { it.id == trackId } ?: return project
+        if (target.clips.isNotEmpty()) return project
+        val renamed = tracks.filterNot { it.id == trackId }
+            .mapIndexed { idx, t -> t.copy(name = "A${idx + 1}") }
+        return finalizeAudioMutation(project, renamed)
+    }
+
+    fun findAudioClip(project: AnimationProject, clipId: String?): Pair<NleAudioTrack, NleAudioClip>? {
+        if (clipId.isNullOrBlank()) return null
+        val tracks = project.resolvedAudioTracks()
+        for (t in tracks) {
+            val c = t.clips.find { it.id == clipId }
+            if (c != null) return t to c
+        }
+        return null
+    }
+
+    fun appendAudioClip(
+        project: AnimationProject,
+        trackId: String?,
+        clip: NleAudioClip
+    ): AnimationProject {
+        val base = ensureAudioBaseTrack(project)
+        val tracks = base.audioTracks
+        val target = tracks.find { it.id == trackId } ?: tracks.first()
+        val desiredStart = if (clip.timelineStartMs >= 0L) clip.timelineStartMs else (target.clips.maxOfOrNull { it.timelineEndMs } ?: 0L)
+        val freeStart = resolveNonOverlappingAudioStart(target.clips, desiredStart, clip.durationMs)
+        val placed = clip.copy(timelineStartMs = freeStart)
+        val updated = tracks.map { t ->
+            if (t.id == target.id) t.copy(clips = (t.clips + placed).sortedBy { it.timelineStartMs }) else t
+        }
+        return finalizeAudioMutation(base, updated)
+    }
+
+    fun splitAudioClipAt(
+        project: AnimationProject,
+        clipId: String,
+        atTimelineMs: Long
+    ): Pair<AnimationProject, String?> {
+        val base = ensureAudioBaseTrack(project)
+        val (track, clip) = findAudioClip(base, clipId) ?: return project to null
+        val minInside = clip.timelineStartMs + MIN_CLIP_DURATION_MS
+        val maxInside = clip.timelineEndMs - MIN_CLIP_DURATION_MS
+        if (minInside >= maxInside) return project to null
+        val splitMs = if (atTimelineMs in minInside..maxInside) atTimelineMs else clip.timelineStartMs + clip.durationMs / 2L
+        val firstDur = (splitMs - clip.timelineStartMs).coerceAtLeast(MIN_CLIP_DURATION_MS)
+        val secondDur = (clip.timelineEndMs - splitMs).coerceAtLeast(MIN_CLIP_DURATION_MS)
+        val srcAdvanceMs = (firstDur * clip.speed.coerceIn(0.25f, 4f)).roundToLong()
+
+        val first = clip.copy(durationMs = firstDur)
+        val second = clip.copy(
+            id = java.util.UUID.randomUUID().toString(),
+            title = if (clip.title.endsWith("_B")) clip.title else "${clip.title.substringBeforeLast('.')}_B",
+            timelineStartMs = splitMs,
+            durationMs = secondDur,
+            sourceStartMs = clip.sourceStartMs + srcAdvanceMs
+        )
+        val updated = base.audioTracks.map { t ->
+            if (t.id == track.id) {
+                t.copy(clips = (t.clips.filterNot { it.id == clip.id } + first + second).sortedBy { it.timelineStartMs })
+            } else t
+        }
+        return finalizeAudioMutation(base, updated) to second.id
+    }
+
+    fun trimAudioClipIn(project: AnimationProject, clipId: String, newStartMs: Long): AnimationProject {
+        val base = ensureAudioBaseTrack(project)
+        val (track, clip) = findAudioClip(base, clipId) ?: return project
+        val prevEnd = track.clips
+            .filter { it.id != clip.id && it.timelineEndMs <= clip.timelineStartMs + 10L }
+            .maxOfOrNull { it.timelineEndMs } ?: 0L
+        val maxStart = clip.timelineEndMs - MIN_CLIP_DURATION_MS
+        val clampedStart = newStartMs.coerceIn(prevEnd, maxStart)
+        val deltaTimelineMs = clampedStart - clip.timelineStartMs
+        val srcDelta = (deltaTimelineMs * clip.speed.coerceIn(0.25f, 4f)).roundToLong()
+        val newSrcStart = (clip.sourceStartMs + srcDelta).coerceAtLeast(0L)
+        val actualSrcDelta = newSrcStart - clip.sourceStartMs
+        val actualTimelineDelta = (actualSrcDelta / clip.speed.coerceIn(0.25f, 4f)).roundToLong()
+        val finalStart = (clip.timelineStartMs + actualTimelineDelta).coerceIn(prevEnd, maxStart)
+        val finalDur = (clip.timelineEndMs - finalStart).coerceAtLeast(MIN_CLIP_DURATION_MS)
+        val updated = clip.copy(
+            timelineStartMs = finalStart,
+            durationMs = finalDur,
+            sourceStartMs = newSrcStart,
+            fadeInMs = clip.fadeInMs.coerceAtMost(finalDur / 2L),
+            fadeOutMs = clip.fadeOutMs.coerceAtMost(finalDur / 2L)
+        )
+        return replaceAudioClip(base, track.id, updated)
+    }
+
+    fun trimAudioClipOut(project: AnimationProject, clipId: String, newEndMs: Long): AnimationProject {
+        val base = ensureAudioBaseTrack(project)
+        val (track, clip) = findAudioClip(base, clipId) ?: return project
+        val minEnd = clip.timelineStartMs + MIN_CLIP_DURATION_MS
+        val nextStart = track.clips
+            .filter { it.id != clip.id && it.timelineStartMs >= clip.timelineEndMs - 10L }
+            .minOfOrNull { it.timelineStartMs } ?: Long.MAX_VALUE
+        val maxBySource = if (clip.sourceDurationMs > clip.sourceStartMs + 100L) {
+            clip.timelineStartMs + ((clip.sourceDurationMs - clip.sourceStartMs) / clip.speed.coerceIn(0.25f, 4f)).roundToLong()
+        } else {
+            Long.MAX_VALUE
+        }
+        val finalEnd = newEndMs.coerceIn(minEnd, minOf(nextStart, maxBySource).coerceAtLeast(minEnd))
+        val finalDur = (finalEnd - clip.timelineStartMs).coerceAtLeast(MIN_CLIP_DURATION_MS)
+        val updated = clip.copy(
+            durationMs = finalDur,
+            fadeInMs = clip.fadeInMs.coerceAtMost(finalDur / 2L),
+            fadeOutMs = clip.fadeOutMs.coerceAtMost(finalDur / 2L)
+        )
+        return replaceAudioClip(base, track.id, updated)
+    }
+
+    fun moveAudioClip(
+        project: AnimationProject,
+        clipId: String,
+        targetTrackId: String?,
+        requestedStartMs: Long,
+        magneticSnap: Boolean,
+        playheadMs: Long,
+        snapThresholdMs: Long = 160L
+    ): Pair<AnimationProject, Long?> {
+        val base = ensureAudioBaseTrack(project)
+        val (srcTrack, clip) = findAudioClip(base, clipId) ?: return project to null
+        val dstTrack = base.audioTracks.find { it.id == targetTrackId } ?: srcTrack
+
+        var candidate = requestedStartMs.coerceAtLeast(0L)
+        var guideMs: Long? = null
+        if (magneticSnap) {
+            val snapTargets = buildSet {
+                add(0L)
+                add(playheadMs.coerceAtLeast(0L))
+                base.resolvedVideoTracks().flatMap { it.clips }.forEach {
+                    add(it.timelineStartMs)
+                    add(it.timelineEndMs)
+                }
+                base.audioTracks.flatMap { it.clips }.filter { it.id != clip.id }.forEach {
+                    add(it.timelineStartMs)
+                    add(it.timelineEndMs)
+                }
+            }
+            var bestDist = snapThresholdMs + 1L
+            var bestStart = candidate
+            for (target in snapTargets) {
+                val ds = abs(candidate - target)
+                if (ds < bestDist) {
+                    bestDist = ds
+                    bestStart = target
+                    guideMs = target
+                }
+                val de = abs(candidate + clip.durationMs - target)
+                if (de < bestDist && target >= clip.durationMs) {
+                    bestDist = de
+                    bestStart = target - clip.durationMs
+                    guideMs = target
+                }
+            }
+            if (bestDist <= snapThresholdMs) candidate = bestStart.coerceAtLeast(0L) else guideMs = null
+        }
+
+        val others = dstTrack.clips.filter { it.id != clip.id }
+        val placedStart = resolveNonOverlappingAudioStart(others, candidate, clip.durationMs)
+        val moved = clip.copy(timelineStartMs = placedStart)
+        val updated = base.audioTracks.map { t ->
+            when {
+                t.id == srcTrack.id && t.id == dstTrack.id ->
+                    t.copy(clips = (others + moved).sortedBy { it.timelineStartMs })
+                t.id == srcTrack.id ->
+                    t.copy(clips = t.clips.filterNot { it.id == clip.id })
+                t.id == dstTrack.id ->
+                    t.copy(clips = (others + moved).sortedBy { it.timelineStartMs })
+                else -> t
+            }
+        }
+        return finalizeAudioMutation(base, updated) to guideMs
+    }
+
+    fun deleteAudioClip(project: AnimationProject, clipId: String, ripple: Boolean = false): AnimationProject {
+        val base = ensureAudioBaseTrack(project)
+        val (track, clip) = findAudioClip(base, clipId) ?: return project
+        val remaining = track.clips.filterNot { it.id == clip.id }.map { c ->
+            if (ripple && c.timelineStartMs >= clip.timelineEndMs - 10L) {
+                c.copy(timelineStartMs = (c.timelineStartMs - clip.durationMs).coerceAtLeast(0L))
+            } else c
+        }.sortedBy { it.timelineStartMs }
+        val updated = base.audioTracks.map { t ->
+            if (t.id == track.id) t.copy(clips = remaining) else t
+        }
+        return finalizeAudioMutation(base, updated)
+    }
+
+    fun updateAudioClipParams(
+        project: AnimationProject,
+        clipId: String,
+        gain: Float? = null,
+        fadeInMs: Long? = null,
+        fadeOutMs: Long? = null,
+        speed: Float? = null
+    ): AnimationProject {
+        val base = ensureAudioBaseTrack(project)
+        val (track, clip) = findAudioClip(base, clipId) ?: return project
+        val newSpeed = (speed ?: clip.speed).coerceIn(0.25f, 4.0f)
+        val newDur = if (speed != null && abs(newSpeed - clip.speed) > 0.01f) {
+            val srcSpan = (clip.durationMs * clip.speed.coerceIn(0.25f, 4f)).roundToLong()
+            val avail = if (clip.sourceDurationMs > clip.sourceStartMs + 50L) {
+                minOf(srcSpan, clip.sourceDurationMs - clip.sourceStartMs)
+            } else srcSpan
+            (avail / newSpeed).roundToLong().coerceAtLeast(MIN_CLIP_DURATION_MS)
+        } else {
+            clip.durationMs
+        }
+        val updated = clip.copy(
+            gain = (gain ?: clip.gain).coerceIn(0f, 2f),
+            fadeInMs = (fadeInMs ?: clip.fadeInMs).coerceIn(0L, newDur / 2L),
+            fadeOutMs = (fadeOutMs ?: clip.fadeOutMs).coerceIn(0L, newDur / 2L),
+            speed = newSpeed,
+            durationMs = newDur
+        )
+        return replaceAudioClip(base, track.id, updated)
+    }
+
+    fun updateAudioClipWaveform(project: AnimationProject, clipId: String, peaks: List<Float>): AnimationProject {
+        val base = ensureAudioBaseTrack(project)
+        val (track, clip) = findAudioClip(base, clipId) ?: return project
+        return replaceAudioClip(base, track.id, clip.copy(waveformPeaks = peaks.take(256)))
+    }
+
+    fun effectiveAudioTrackGain(track: NleAudioTrack, allTracks: List<NleAudioTrack>): Float {
+        if (track.isMuted) return 0f
+        val anySolo = allTracks.any { it.isSolo }
+        if (anySolo && !track.isSolo) return 0f
+        return track.volume.coerceIn(0f, 2f)
+    }
+
+    private fun replaceAudioClip(project: AnimationProject, trackId: String, updated: NleAudioClip): AnimationProject {
+        val tracks = project.audioTracks.map { t ->
+            if (t.id == trackId) {
+                t.copy(clips = t.clips.map { if (it.id == updated.id) updated else it }.sortedBy { it.timelineStartMs })
+            } else t
+        }
+        return finalizeAudioMutation(project, tracks)
+    }
+
+    private fun resolveNonOverlappingAudioStart(
+        others: List<NleAudioClip>,
+        candidateStartMs: Long,
+        durationMs: Long
+    ): Long {
+        val sorted = others.sortedBy { it.timelineStartMs }
+        var start = candidateStartMs.coerceAtLeast(0L)
+        for (other in sorted) {
+            val end = start + durationMs
+            if (start < other.timelineEndMs && end > other.timelineStartMs) {
+                start = other.timelineEndMs
+            }
+        }
+        return start
+    }
+
+    private fun finalizeAudioMutation(project: AnimationProject, tracks: List<NleAudioTrack>): AnimationProject {
+        val safeFps = project.fps.coerceAtLeast(1)
+        val maxEndMs = maxOf(
+            project.resolvedVideoTracks().flatMap { it.clips }.maxOfOrNull { it.timelineEndMs } ?: 0L,
+            tracks.flatMap { it.clips }.maxOfOrNull { it.timelineEndMs } ?: 0L
+        )
+        val neededFrames = if (maxEndMs > 0L) {
+            ceil((maxEndMs * safeFps) / 1_000.0).toInt().coerceAtLeast(project.totalFrames)
+        } else {
+            project.totalFrames
+        }
+        return project.copy(
+            schemaVersion = maxOf(project.schemaVersion, 3),
+            totalFrames = neededFrames,
+            audioTracks = tracks,
             updatedAt = System.currentTimeMillis()
         )
     }

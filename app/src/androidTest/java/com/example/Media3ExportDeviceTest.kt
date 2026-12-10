@@ -649,4 +649,160 @@ class Media3ExportDeviceTest {
             com.example.frameforge.export.ProjectMediaStore.deleteProjectMedia(ctx, projectId)
         }
     }
+
+    @Test
+    fun verifyUi2BMultiTrackAudioExportAndWaveformPeaksOnDevice() = runBlocking {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val cacheExports = File(ctx.cacheDir, "frameforge_exports").apply { mkdirs() }
+        val blue1080 = File(ctx.cacheDir, "test_1080_blue.mp4")
+        val musicM4a = File(ctx.cacheDir, "test_music_330.m4a")
+        assertTrue("Missing test_1080_blue.mp4 in ${blue1080.absolutePath}", blue1080.exists())
+        assertTrue("Missing test_music_330.m4a in ${musicM4a.absolutePath}", musicM4a.exists())
+
+        val wavFile = File(ctx.cacheDir, "test_ui2b_vo_440.wav")
+        try {
+            // Generate clean 1.8s 440Hz mono 16-bit WAV simulating MicRecorder output
+            val sr = 44100
+            val frames = (sr * 1.8).toInt()
+            val dataBytes = frames * 2
+            java.io.FileOutputStream(wavFile).use { fos ->
+                com.example.frameforge.audio.WavHeader.write(fos, channels = 1, sampleRate = sr, dataBytes = dataBytes)
+                val buf = java.nio.ByteBuffer.allocate(dataBytes).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                for (i in 0 until frames) {
+                    val v = (kotlin.math.sin(2.0 * kotlin.math.PI * 440.0 * i / sr) * 18000.0).toInt().toShort()
+                    buf.putShort(v)
+                }
+                fos.write(buf.array())
+            }
+
+            // 1. Verify WaveformPeaks extraction on both WAV streaming & AAC MediaCodec paths
+            val (wavDurMs, wavPeaks) = com.example.frameforge.audio.WaveformPeaks.extractFromFile(wavFile.absolutePath, 100)
+            assertTrue("Expected WAV duration >= 1700ms, got $wavDurMs", wavDurMs >= 1700L)
+            assertTrue("Expected non-silent WAV peaks, max=${wavPeaks.maxOrNull()}", (wavPeaks.maxOrNull() ?: 0f) > 0.35f)
+
+            val (m4aDurMs, m4aPeaks) = com.example.frameforge.audio.WaveformPeaks.extractFromFile(musicM4a.absolutePath, 100)
+            assertTrue("Expected M4A duration >= 2000ms, got $m4aDurMs", m4aDurMs >= 2000L)
+            assertTrue("Expected non-silent M4A peaks, max=${m4aPeaks.maxOrNull()}", (m4aPeaks.maxOrNull() ?: 0f) > 0.15f)
+
+            // 2. Build Schema v3 multi-track Video + 2 Audio Stems (A1 WAV w/ gap+fades + A2 AAC w/ pan)
+            val v1Track = com.example.frameforge.model.NleVideoTrack(
+                id = "track_v1",
+                name = "V1",
+                zOrder = 0,
+                clips = listOf(
+                    com.example.frameforge.model.NleVisualClip(
+                        id = "v1_blue",
+                        kind = com.example.frameforge.model.VisualClipKind.VIDEO,
+                        title = "blue_1080.mp4",
+                        timelineStartMs = 0L,
+                        durationMs = 2_800L,
+                        sourceStartMs = 0L,
+                        sourceDurationMs = 3_000L,
+                        speed = 1.0f,
+                        sourceUri = blue1080.absolutePath
+                    )
+                )
+            )
+            val a1Track = com.example.frameforge.model.NleAudioTrack(
+                id = "track_a1",
+                name = "A1",
+                volume = 1.0f,
+                pan = 0.0f,
+                clips = listOf(
+                    com.example.frameforge.model.NleAudioClip(
+                        id = "a1_vo",
+                        title = "Voiceover",
+                        audioUri = wavFile.absolutePath,
+                        timelineStartMs = 400L, // exercises leading silence gap padding
+                        durationMs = 1_800L,
+                        sourceStartMs = 0L,
+                        sourceDurationMs = wavDurMs,
+                        gain = 1.15f,
+                        fadeInMs = 200L,
+                        fadeOutMs = 200L,
+                        isVoiceover = true,
+                        waveformPeaks = wavPeaks
+                    )
+                )
+            )
+            val a2Track = com.example.frameforge.model.NleAudioTrack(
+                id = "track_a2",
+                name = "A2",
+                volume = 0.85f,
+                pan = -0.45f,
+                clips = listOf(
+                    com.example.frameforge.model.NleAudioClip(
+                        id = "a2_bgm",
+                        title = "music_330.m4a",
+                        audioUri = musicM4a.absolutePath,
+                        timelineStartMs = 0L,
+                        durationMs = 2_400L,
+                        sourceStartMs = 0L,
+                        sourceDurationMs = m4aDurMs,
+                        gain = 0.9f,
+                        fadeInMs = 150L,
+                        fadeOutMs = 250L,
+                        isVoiceover = false,
+                        waveformPeaks = m4aPeaks
+                    )
+                )
+            )
+            val proj = AnimationProject(
+                id = "ui2b-device-multistem",
+                schemaVersion = 3,
+                projectType = ProjectType.VIDEO,
+                canvasWidth = 1920,
+                canvasHeight = 1080,
+                fps = 24,
+                totalFrames = 68,
+                videoTracks = listOf(v1Track),
+                audioTracks = listOf(a1Track, a2Track)
+            )
+
+            val outFile = File(cacheExports, "devtest_ui2b_1080p_multitrack_audio.mp4")
+            val ok = Media3ExportEngine.exportVideoProject(ctx, proj, outFile, testHardwareProfile())
+            assertTrue("UI-2B multi-track audio 1080p export failed", ok)
+            assertTrue("Exported MP4 too small: ${outFile.length()}", outFile.length() > 15_000L)
+
+            val mmr = MediaMetadataRetriever()
+            try {
+                mmr.setDataSource(outFile.absolutePath)
+                assertTrue("Expected HAS_VIDEO=yes", mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO) == "yes")
+                assertTrue("Expected HAS_AUDIO=yes", mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) == "yes")
+                val durMs = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                assertTrue("Expected duration >= 2400ms, got $durMs", durMs >= 2400L)
+            } finally {
+                mmr.release()
+            }
+
+            val extractor = android.media.MediaExtractor()
+            try {
+                extractor.setDataSource(outFile.absolutePath)
+                var hasH264 = false
+                var hasAac = false
+                for (i in 0 until extractor.trackCount) {
+                    val fmt = extractor.getTrackFormat(i)
+                    val mime = fmt.getString(android.media.MediaFormat.KEY_MIME).orEmpty()
+                    if (mime.startsWith("video/")) {
+                        hasH264 = true
+                        val w = fmt.getInteger(android.media.MediaFormat.KEY_WIDTH)
+                        val h = fmt.getInteger(android.media.MediaFormat.KEY_HEIGHT)
+                        assertTrue("Expected 1920x1080 video track, got ${w}x${h}", w == 1920 && h == 1080)
+                    } else if (mime.startsWith("audio/")) {
+                        hasAac = true
+                        val srOut = fmt.getInteger(android.media.MediaFormat.KEY_SAMPLE_RATE)
+                        val durUs = if (fmt.containsKey(android.media.MediaFormat.KEY_DURATION)) fmt.getLong(android.media.MediaFormat.KEY_DURATION) else 0L
+                        assertTrue("Expected valid audio sample rate >= 44100, got $srOut", srOut >= 44100)
+                        assertTrue("Expected audio duration >= 2_200_000us, got $durUs", durUs >= 2_200_000L)
+                    }
+                }
+                assertTrue("Missing video track in exported MP4", hasH264)
+                assertTrue("Missing AAC audio track in exported MP4", hasAac)
+            } finally {
+                extractor.release()
+            }
+        } finally {
+            wavFile.delete()
+        }
+    }
 }
