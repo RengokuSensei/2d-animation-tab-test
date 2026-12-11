@@ -103,6 +103,7 @@ fun VideoEditorScreen(
     var isSettingsOpen by remember { mutableStateOf(false) }
     var isDiagnosticsOpen by remember { mutableStateOf(false) }
     var isLogsOpen by remember { mutableStateOf(false) }
+    var transitionPickerTarget by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
     var lastExportedArtifact by remember { mutableStateOf<ExportedArtifact?>(null) }
     var drawProjects by remember { mutableStateOf<List<SavedProjectSummary>>(emptyList()) }
 
@@ -380,6 +381,18 @@ fun VideoEditorScreen(
                     playheadMs = timelineMs
                 )
             },
+            onMergeTrackDown = { trackId -> viewModel.nleOpsController.mergeTrackDown(trackId) },
+            onGroupTracks = { viewModel.nleOpsController.groupVisibleTracks() },
+            onOpenVisualTransitionPicker = { clipId ->
+                isPlaying = false
+                viewModel.selectNleClip(clipId)
+                transitionPickerTarget = false to clipId
+            },
+            onOpenAudioTransitionPicker = { clipId ->
+                isPlaying = false
+                viewModel.selectAudioClip(clipId)
+                transitionPickerTarget = true to clipId
+            },
             modifier = timelineModifier
         )
     }
@@ -449,6 +462,15 @@ fun VideoEditorScreen(
         },
         onUpdateSegmentCurve = { id, offMs, preset, x1, y1, x2, y2 ->
             viewModel.motionController.updateSegmentCurve(id, offMs, preset, x1, y1, x2, y2)
+        },
+        onUngroupClip = { id -> viewModel.nleOpsController.ungroupClip(id) },
+        onOpenVisualTransitionPicker = { clipId ->
+            isPlaying = false
+            transitionPickerTarget = false to clipId
+        },
+        onOpenAudioTransitionPicker = { clipId ->
+            isPlaying = false
+            transitionPickerTarget = true to clipId
         }
     )
 
@@ -649,11 +671,18 @@ fun VideoEditorScreen(
 
                             // 4. Context Quick Bar when a clip is selected
                             if (selectedMatch != null || selectedAudioMatch != null) {
+                                val visualTouch = selectedMatch?.let { (tr, c) ->
+                                    NleTimelineEngine.findTouchingCutPairs(tr).any { it.second.id == c.id }
+                                } == true
+                                val audioTouch = selectedAudioMatch?.let { (tr, c) ->
+                                    NleTimelineEngine.findTouchingAudioCutPairs(tr).any { it.second.id == c.id }
+                                } == true
                                 StudioHairlineHorizontal()
                                 PortraitClipQuickBar(
                                     selectedVisualClip = selectedMatch?.second,
                                     selectedAudioClip = selectedAudioMatch?.second,
                                     hasKeyframeAtPlayhead = hasKeyframeAtPlayhead,
+                                    canEditCutTransition = visualTouch || audioTouch,
                                     onCycleVisualSpeed = { id, nextSpeed ->
                                         viewModel.setNleClipSpeed(id, nextSpeed)
                                     },
@@ -664,6 +693,11 @@ fun VideoEditorScreen(
                                     onSplitSelected = onSplitAtPlayhead,
                                     onDuplicateSelected = onDuplicateSelected,
                                     onToggleKeyframeAtPlayhead = onToggleKeyframeAtPlayhead,
+                                    onUngroupClip = { id -> viewModel.nleOpsController.ungroupClip(id) },
+                                    onOpenTransitionPicker = { isAudio, clipId ->
+                                        isPlaying = false
+                                        transitionPickerTarget = isAudio to clipId
+                                    },
                                     onDeleteSelected = onDeleteSelected,
                                     onRippleDeleteSelected = onRippleDeleteSelected,
                                     onOpenInspector = {
@@ -832,6 +866,31 @@ fun VideoEditorScreen(
 
     if (isLogsOpen) {
         A2LogsModal(onDismissRequest = { isLogsOpen = false })
+    }
+
+    transitionPickerTarget?.let { (isAudioCut, targetClipId) ->
+        val clipInfo = if (isAudioCut) {
+            NleTimelineEngine.findAudioClip(project, targetClipId)?.second?.let { it.title to it.inTransition }
+        } else {
+            NleTimelineEngine.findClip(project, targetClipId)?.second?.let { it.title to it.inTransition }
+        }
+        if (clipInfo != null) {
+            TransitionPickerSheet(
+                clipTitle = clipInfo.first,
+                isAudioCut = isAudioCut,
+                currentTransition = clipInfo.second,
+                onApply = { tr ->
+                    if (isAudioCut) {
+                        viewModel.nleOpsController.setAudioCutTransition(targetClipId, tr)
+                    } else {
+                        viewModel.nleOpsController.setVisualCutTransition(targetClipId, tr)
+                    }
+                },
+                onDismiss = { transitionPickerTarget = null }
+            )
+        } else {
+            transitionPickerTarget = null
+        }
     }
 }
 

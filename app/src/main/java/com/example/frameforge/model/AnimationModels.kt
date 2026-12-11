@@ -136,8 +136,40 @@ enum class VisualClipKind {
     VIDEO,
     DRAWING_STICKER,
     SHAPE,
-    TEXT
+    TEXT,
+    GROUP
 }
+
+enum class NleTransitionKind(
+    val label: String,
+    val isAudio: Boolean = false
+) {
+    CROSS_DISSOLVE("Cross Dissolve"),
+    DIP_BLACK("Dip to Black"),
+    SLIDE_LEFT("Slide Left"),
+    SLIDE_RIGHT("Slide Right"),
+    SLIDE_UP("Slide Up"),
+    SLIDE_DOWN("Slide Down"),
+    PUSH_LEFT("Push Left"),
+    PUSH_RIGHT("Push Right"),
+    WIPE_LEFT("Wipe Left"),
+    WIPE_RIGHT("Wipe Right"),
+    WIPE_UP("Wipe Up"),
+    WIPE_DOWN("Wipe Down"),
+    CLOCK_WIPE("Clock Wipe"),
+    ZOOM_BLUR("Zoom Blur"),
+    CONSTANT_POWER("Constant Power", isAudio = true);
+
+    companion object {
+        fun videoTransitions(): List<NleTransitionKind> = entries.filter { !it.isAudio }
+        fun audioTransitions(): List<NleTransitionKind> = entries.filter { it.isAudio }
+    }
+}
+
+data class NleClipTransition(
+    val kind: NleTransitionKind = NleTransitionKind.CROSS_DISSOLVE,
+    val durationMs: Long = 500L
+)
 
 data class NleTransform(
     val xPct: Float = 0.5f,
@@ -176,7 +208,9 @@ data class NleVisualClip(
     val frameRate: Int = 24,
     val transform: NleTransform = NleTransform(),
     val keyframeTrackId: String? = null,
-    val transformKeyframes: List<NleTransformKeyframe> = emptyList()
+    val transformKeyframes: List<NleTransformKeyframe> = emptyList(),
+    val inTransition: NleClipTransition? = null,
+    val groupedTracks: List<NleVideoTrack> = emptyList()
 ) {
     val timelineEndMs: Long get() = timelineStartMs + durationMs.coerceAtLeast(50L)
 }
@@ -205,7 +239,8 @@ data class NleAudioClip(
     val fadeInMs: Long = 0L,
     val fadeOutMs: Long = 0L,
     val isVoiceover: Boolean = false,
-    val waveformPeaks: List<Float> = emptyList()
+    val waveformPeaks: List<Float> = emptyList(),
+    val inTransition: NleClipTransition? = null
 ) {
     val timelineEndMs: Long get() = timelineStartMs + durationMs.coerceAtLeast(100L)
 }

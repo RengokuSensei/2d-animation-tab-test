@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentCut
@@ -32,6 +33,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Diamond
 import androidx.compose.material.icons.filled.GridOn
+import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.NearMe
@@ -253,11 +255,14 @@ fun PortraitClipQuickBar(
     selectedVisualClip: NleVisualClip?,
     selectedAudioClip: NleAudioClip?,
     hasKeyframeAtPlayhead: Boolean,
+    canEditCutTransition: Boolean = false,
     onCycleVisualSpeed: (String, Float) -> Unit,
     onCycleAudioSpeed: (String, Float) -> Unit,
     onSplitSelected: () -> Unit,
     onDuplicateSelected: () -> Unit,
     onToggleKeyframeAtPlayhead: () -> Unit,
+    onUngroupClip: (String) -> Unit = {},
+    onOpenTransitionPicker: (Boolean, String) -> Unit = { _, _ -> },
     onDeleteSelected: () -> Unit,
     onRippleDeleteSelected: () -> Unit,
     onOpenInspector: () -> Unit
@@ -325,6 +330,31 @@ fun PortraitClipQuickBar(
                 accent = StudioTheme.WarnAmber,
                 onClick = onToggleKeyframeAtPlayhead
             )
+            if (selectedVisualClip?.kind == VisualClipKind.GROUP) {
+                ToolChip(
+                    icon = Icons.Default.Layers,
+                    label = "Ungroup",
+                    active = false,
+                    accent = StudioTheme.AudioEmerald,
+                    onClick = { onUngroupClip(selectedVisualClip.id) }
+                )
+            }
+        }
+        if (canEditCutTransition ||
+            selectedVisualClip?.inTransition != null ||
+            selectedAudioClip?.inTransition != null
+        ) {
+            val activeTr = selectedVisualClip?.inTransition != null || selectedAudioClip?.inTransition != null
+            val targetId = selectedVisualClip?.id ?: selectedAudioClip?.id
+            if (targetId != null) {
+                ToolChip(
+                    icon = Icons.Default.AutoAwesome,
+                    label = "Trans",
+                    active = activeTr,
+                    accent = if (isVisual) StudioTheme.CoralAccent else StudioTheme.AudioCyan,
+                    onClick = { onOpenTransitionPicker(!isVisual, targetId) }
+                )
+            }
         }
         ToolChip(
             icon = Icons.Default.DeleteOutline,

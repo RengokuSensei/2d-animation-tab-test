@@ -47,8 +47,11 @@ import com.example.frameforge.model.NleVisualClip
 import com.example.frameforge.model.VisualClipKind
 import com.example.frameforge.motion.ClipOpacityRgbEffect
 import com.example.frameforge.motion.ClipTransformGlEffect
+import com.example.frameforge.motion.ForwardedOverlaySettings
 import com.example.frameforge.motion.KeyframedStickerBitmapOverlay
 import com.example.frameforge.motion.MotionKeyframeEngine
+import com.example.frameforge.motion.TransitionEngine
+import com.example.frameforge.motion.TransitionGlEffect
 import com.example.frameforge.preflight.HardwareProfile
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -120,7 +123,10 @@ object Media3ExportEngine {
         stickerFlipV: Boolean = false,
         onProgress: ((Float) -> Unit)? = null
     ): Boolean {
-        val resolvedTracks = project.resolvedVideoTracks().filter { it.isVisible }.sortedBy { it.zOrder }
+        val resolvedTracks = NleTimelineEngine
+            .expandGroupedTracksForRendering(project.resolvedVideoTracks())
+            .filter { it.isVisible }
+            .sortedBy { it.zOrder }
         val nleVideoTracks = resolvedTracks.filter { t ->
             t.clips.any { it.kind == VisualClipKind.VIDEO && !it.sourceUri.isNullOrBlank() }
         }
@@ -228,7 +234,10 @@ object Media3ExportEngine {
                         .filter { it.kind == VisualClipKind.VIDEO && !it.sourceUri.isNullOrBlank() }
                         .sortedBy { it.timelineStartMs }
 
-                    for (clip in sortedClips) {
+                    for (clipIdx in sortedClips.indices) {
+                        val clip = sortedClips[clipIdx]
+                        val prevClip = sortedClips.getOrNull(clipIdx - 1)
+                        val nextClip = sortedClips.getOrNull(clipIdx + 1)
                         val gapMs = (clip.timelineStartMs - coveredMs).coerceAtLeast(0L)
                         if (gapMs >= 60L) {
                             val swatch = bgSwatchFile ?: writeSolidBgSwatchPng(context, bgColorInt).also { bgSwatchFile = it }
@@ -244,6 +253,60 @@ object Media3ExportEngine {
                             removeAudio = (seqIdx > 0)
                         )
                         val extraEffects = mutableListOf<Effect>()
+                        val extraAudioProcs = mutableListOf<androidx.media3.common.audio.AudioProcessor>()
+
+                        if (prevClip != null &&
+                            abs(clip.timelineStartMs - prevClip.timelineEndMs) <= NleTimelineEngine.CUT_BOUNDARY_TOLERANCE_MS
+                        ) {
+                            val tr = clip.inTransition
+                            if (tr != null && tr.durationMs > 0L) {
+                                val halfDurMs = TransitionEngine.computeEffectiveHalfWindowMs(
+                                    outgoingDurationMs = prevClip.durationMs,
+                                    incomingDurationMs = clip.durationMs,
+                                    requestedDurationMs = tr.durationMs
+                                )
+                                if (!tr.kind.isAudio) {
+                                    extraEffects += TransitionGlEffect(
+                                        kind = tr.kind,
+                                        cutUs = clip.timelineStartMs * 1_000L,
+                                        halfDurUs = halfDurMs * 1_000L,
+                                        isOutgoing = false
+                                    )
+                                } else if (seqIdx == 0) {
+                                    extraAudioProcs += GainFadeAudioProcessor(
+                                        clipDurationMs = spec.expectedOutputMs,
+                                        fadeInMs = halfDurMs
+                                    )
+                                }
+                            }
+                        }
+
+                        if (nextClip != null &&
+                            abs(nextClip.timelineStartMs - clip.timelineEndMs) <= NleTimelineEngine.CUT_BOUNDARY_TOLERANCE_MS
+                        ) {
+                            val nextTr = nextClip.inTransition
+                            if (nextTr != null && nextTr.durationMs > 0L) {
+                                val halfDurMs = TransitionEngine.computeEffectiveHalfWindowMs(
+                                    outgoingDurationMs = clip.durationMs,
+                                    incomingDurationMs = nextClip.durationMs,
+                                    requestedDurationMs = nextTr.durationMs
+                                )
+                                if (!nextTr.kind.isAudio) {
+                                    extraEffects += TransitionGlEffect(
+                                        kind = nextTr.kind,
+                                        cutUs = nextClip.timelineStartMs * 1_000L,
+                                        halfDurUs = halfDurMs * 1_000L,
+                                        isOutgoing = true
+                                    )
+                                } else if (seqIdx == 0) {
+                                    extraAudioProcs += GainFadeAudioProcessor(
+                                        clipDurationMs = spec.expectedOutputMs,
+                                        fadeOutMs = halfDurMs
+                                    )
+                                }
+                            }
+                        }
+
                         if (seqIdx == 0) {
                             val needsTransform = clip.transformKeyframes.isNotEmpty() ||
                                 !MotionKeyframeEngine.isTransformIdentity(clip.transform)
@@ -260,11 +323,11 @@ object Media3ExportEngine {
                         ) {
                             extraEffects += ClipTransformGlEffect(clip, outW, outH, flipOnly = true)
                         }
-                        items += if (extraEffects.isNotEmpty()) {
+                        items += if (extraEffects.isNotEmpty() || extraAudioProcs.isNotEmpty()) {
                             baseItem.buildUpon()
                                 .setEffects(
                                     Effects(
-                                        baseItem.effects.audioProcessors,
+                                        baseItem.effects.audioProcessors + extraAudioProcs,
                                         baseItem.effects.videoEffects + extraEffects
                                     )
                                 )
@@ -320,7 +383,10 @@ object Media3ExportEngine {
                     .filter { it.audioUri.isNotBlank() }
                     .sortedBy { it.timelineStartMs }
 
-                for (aClip in sortedAudio) {
+                for (aIdx in sortedAudio.indices) {
+                    val aClip = sortedAudio[aIdx]
+                    val prevAudio = sortedAudio.getOrNull(aIdx - 1)
+                    val nextAudio = sortedAudio.getOrNull(aIdx + 1)
                     val gapMs = (aClip.timelineStartMs - coveredMs).coerceAtLeast(0L)
                     if (gapMs >= 40L) {
                         val unitFile = silenceUnitFile ?: WavHeader.writeSilenceWav(
@@ -332,7 +398,33 @@ object Media3ExportEngine {
                         appendSilenceGapItems(audioItems, unitFile, gapMs)
                         coveredMs += gapMs
                     }
-                    val (item, expectedOutMs) = buildAudioEditedMediaItem(aClip, trackVol, audioTrack.pan)
+                    val cutFadeInMs = if (prevAudio != null &&
+                        abs(aClip.timelineStartMs - prevAudio.timelineEndMs) <= NleTimelineEngine.CUT_BOUNDARY_TOLERANCE_MS &&
+                        aClip.inTransition != null &&
+                        aClip.inTransition.durationMs > 0L
+                    ) {
+                        TransitionEngine.computeEffectiveHalfWindowMs(
+                            outgoingDurationMs = prevAudio.durationMs,
+                            incomingDurationMs = aClip.durationMs,
+                            requestedDurationMs = aClip.inTransition.durationMs
+                        )
+                    } else 0L
+                    val cutFadeOutMs = if (nextAudio != null &&
+                        abs(nextAudio.timelineStartMs - aClip.timelineEndMs) <= NleTimelineEngine.CUT_BOUNDARY_TOLERANCE_MS &&
+                        nextAudio.inTransition != null &&
+                        nextAudio.inTransition.durationMs > 0L
+                    ) {
+                        TransitionEngine.computeEffectiveHalfWindowMs(
+                            outgoingDurationMs = aClip.durationMs,
+                            incomingDurationMs = nextAudio.durationMs,
+                            requestedDurationMs = nextAudio.inTransition.durationMs
+                        )
+                    } else 0L
+                    val effectiveClip = aClip.copy(
+                        fadeInMs = maxOf(aClip.fadeInMs, cutFadeInMs),
+                        fadeOutMs = maxOf(aClip.fadeOutMs, cutFadeOutMs)
+                    )
+                    val (item, expectedOutMs) = buildAudioEditedMediaItem(effectiveClip, trackVol, audioTrack.pan)
                     audioItems += item
                     coveredMs += expectedOutMs
                 }
@@ -362,12 +454,13 @@ object Media3ExportEngine {
                         val tr = activeClip?.let { MotionKeyframeEngine.evaluateTransformAt(it, ptMs) }
                             ?: NleTransform(opacity = track.opacity)
                         val alpha = if (activeClip == null) 0f else (tr.opacity * track.opacity).coerceIn(0f, 1f)
-                        return StaticOverlaySettings.Builder()
+                        val rawSettings = StaticOverlaySettings.Builder()
                             .setAlphaScale(alpha)
                             .setScale(tr.scaleX.coerceIn(0.05f, 6f), tr.scaleY.coerceIn(0.05f, 6f))
                             .setRotationDegrees(-tr.rotationDeg)
                             .setBackgroundFrameAnchor(tr.xPct * 2f - 1f, 1f - tr.yPct * 2f)
                             .build()
+                        return ForwardedOverlaySettings(rawSettings)
                     }
                 })
             }

@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.RotateRight
@@ -38,9 +39,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -57,14 +61,17 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.frameforge.media.MultiTrackPreviewController
 import com.example.frameforge.media.TrackRenderSlotState
+import com.example.frameforge.media.VideoFilmstripCache
 import com.example.frameforge.media.computeFittedSize
 import com.example.frameforge.model.AnimationProject
 import com.example.frameforge.model.NleTimelineEngine
 import com.example.frameforge.model.NleTransform
+import com.example.frameforge.model.NleTransitionKind
 import com.example.frameforge.model.NleVideoTrack
 import com.example.frameforge.model.NleVisualClip
 import com.example.frameforge.model.VisualClipKind
 import com.example.frameforge.motion.MotionKeyframeEngine
+import com.example.frameforge.motion.TransitionEngine
 import com.example.frameforge.ui.theme.CheckerboardSwatchCanvas
 import com.example.frameforge.ui.theme.StudioTheme
 import kotlinx.coroutines.Dispatchers
@@ -97,11 +104,17 @@ fun VideoPreviewStage(
     val decoderWarning by previewController.decoderWarning.collectAsState()
 
     val resolvedTracks = remember(project.videoTracks, project.videoTrack) {
-        project.resolvedVideoTracks()
+        NleTimelineEngine.expandGroupedTracksForRendering(project.resolvedVideoTracks())
     }
     val activeStickers = remember(resolvedTracks, timelineMs) {
-        NleTimelineEngine.activeClipsAtTime(project, timelineMs)
-            .filter { (_, clip) -> clip.kind == VisualClipKind.DRAWING_STICKER }
+        resolvedTracks
+            .filter { it.isVisible }
+            .sortedBy { it.zOrder }
+            .flatMap { track ->
+                track.clips
+                    .filter { it.kind == VisualClipKind.DRAWING_STICKER && timelineMs in it.timelineStartMs until it.timelineEndMs }
+                    .map { track to it }
+            }
     }
     val selectedMatch = remember(resolvedTracks, selectedClipId) {
         NleTimelineEngine.findClip(project, selectedClipId)
@@ -276,21 +289,173 @@ private fun VideoTrackSurfaceItem(
     val (fitW, fitH) = computeFittedSize(natW, natH, stageWidthPx, stageHeightPx)
     val showLiveTexture = !slot.isFrozenFallback && slot.renderedFirstFrame && slot.videoSize != null
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .graphicsLayer {
-                alpha = effectiveAlpha
-                translationX = (tr.xPct - 0.5f) * stageWidthPx
-                translationY = (tr.yPct - 0.5f) * stageHeightPx
-                scaleX = tr.scaleX * (if (tr.flipH) -1f else 1f)
-                scaleY = tr.scaleY * (if (tr.flipV) -1f else 1f)
-                rotationZ = tr.rotationDeg
-                transformOrigin = TransformOrigin.Center
-            },
-        contentAlignment = Alignment.Center
-    ) {
-        Layout(
+    val cutTransition = TransitionEngine.evaluateTrackCutTransition(track, timelineMs)
+    val partnerBmp = cutTransition?.let { eval ->
+        val isOutgoing = clip.id == eval.outgoingClip.id
+        val partnerClip = if (isOutgoing) eval.incomingClip else eval.outgoingClip
+        val partnerUri = partnerClip.sourceUri?.takeIf { it.isNotBlank() }
+        if (partnerUri != null) {
+            val sampleTimeMs = if (isOutgoing) {
+                partnerClip.timelineStartMs
+            } else {
+                (partnerClip.timelineEndMs - 50L).coerceAtLeast(partnerClip.timelineStartMs)
+            }
+            val srcUs = MultiTrackPreviewController.computeSourceTimeMs(partnerClip, sampleTimeMs) * 1_000L
+            VideoFilmstripCache.peekOrRequest(partnerUri, srcUs)?.takeIf { !it.isRecycled }
+        } else null
+    }
+
+    var activeAlphaMul = 1f
+    var activeTx = 0f
+    var activeTy = 0f
+    var activeScaleMul = 1f
+    var activeClipShape: Shape = RectangleShape
+    var partnerAlphaMul = 0f
+    var partnerTx = 0f
+    var partnerTy = 0f
+    var partnerScaleMul = 1f
+
+    if (cutTransition != null) {
+        val p = cutTransition.progress
+        val isOutgoing = clip.id == cutTransition.outgoingClip.id
+        val k = cutTransition.transition.kind
+        when (k) {
+            NleTransitionKind.DIP_BLACK -> {
+                activeAlphaMul = (kotlin.math.abs(p - 0.5f) * 2f).coerceIn(0f, 1f)
+            }
+            NleTransitionKind.CROSS_DISSOLVE -> {
+                if (partnerBmp != null) {
+                    activeAlphaMul = if (isOutgoing) (1f - p) else p
+                    partnerAlphaMul = if (isOutgoing) p else (1f - p)
+                } else {
+                    activeAlphaMul = (1f - kotlin.math.sin(p * PI).toFloat() * 0.65f).coerceIn(0.2f, 1f)
+                }
+            }
+            NleTransitionKind.ZOOM_BLUR -> {
+                val bell = kotlin.math.sin(p * PI).toFloat().coerceIn(0f, 1f)
+                activeScaleMul = 1f + bell * 0.25f
+                partnerScaleMul = 1f + bell * 0.25f
+                if (partnerBmp != null) {
+                    activeAlphaMul = if (isOutgoing) (1f - p) else p
+                    partnerAlphaMul = if (isOutgoing) p else (1f - p)
+                }
+            }
+            NleTransitionKind.SLIDE_LEFT, NleTransitionKind.SLIDE_RIGHT,
+            NleTransitionKind.SLIDE_UP, NleTransitionKind.SLIDE_DOWN,
+            NleTransitionKind.PUSH_LEFT, NleTransitionKind.PUSH_RIGHT -> {
+                val isPush = k == NleTransitionKind.PUSH_LEFT || k == NleTransitionKind.PUSH_RIGHT
+                val dx = when (k) {
+                    NleTransitionKind.SLIDE_LEFT, NleTransitionKind.PUSH_LEFT -> -1f
+                    NleTransitionKind.SLIDE_RIGHT, NleTransitionKind.PUSH_RIGHT -> 1f
+                    else -> 0f
+                }
+                val dy = when (k) {
+                    NleTransitionKind.SLIDE_UP -> -1f
+                    NleTransitionKind.SLIDE_DOWN -> 1f
+                    else -> 0f
+                }
+                if (isOutgoing) {
+                    val outFactor = if (isPush) p else p * 0.3f
+                    activeTx = dx * stageWidthPx * outFactor
+                    activeTy = dy * stageHeightPx * outFactor
+                    activeAlphaMul = if (isPush) 1f else (1f - p * 0.65f)
+                    if (partnerBmp != null) {
+                        partnerAlphaMul = 1f
+                        partnerTx = -dx * stageWidthPx * (1f - p)
+                        partnerTy = -dy * stageHeightPx * (1f - p)
+                    }
+                } else {
+                    activeTx = -dx * stageWidthPx * (1f - p)
+                    activeTy = -dy * stageHeightPx * (1f - p)
+                    if (partnerBmp != null) {
+                        val outFactor = if (isPush) p else p * 0.3f
+                        partnerTx = dx * stageWidthPx * outFactor
+                        partnerTy = dy * stageHeightPx * outFactor
+                        partnerAlphaMul = if (isPush) 1f else (1f - p * 0.65f)
+                    }
+                }
+            }
+            NleTransitionKind.WIPE_LEFT, NleTransitionKind.WIPE_RIGHT,
+            NleTransitionKind.WIPE_UP, NleTransitionKind.WIPE_DOWN -> {
+                partnerAlphaMul = if (partnerBmp != null) 1f else 0f
+                activeClipShape = GenericShape { size, _ ->
+                    val frac = if (isOutgoing) (1f - p) else p
+                    val rect = when (k) {
+                        NleTransitionKind.WIPE_LEFT -> Rect(0f, 0f, size.width * frac, size.height)
+                        NleTransitionKind.WIPE_RIGHT -> Rect(size.width * (1f - frac), 0f, size.width, size.height)
+                        NleTransitionKind.WIPE_UP -> Rect(0f, 0f, size.width, size.height * frac)
+                        else -> Rect(0f, size.height * (1f - frac), size.width, size.height)
+                    }
+                    addRect(rect)
+                }
+            }
+            NleTransitionKind.CLOCK_WIPE -> {
+                partnerAlphaMul = if (partnerBmp != null) 1f else 0f
+                activeClipShape = GenericShape { size, _ ->
+                    val sweepDeg = if (isOutgoing) -(1f - p) * 360f else p * 360f
+                    val startDeg = if (isOutgoing) -90f else -90f
+                    val radius = hypot(size.width, size.height)
+                    val cx = size.width / 2f
+                    val cy = size.height / 2f
+                    moveTo(cx, cy)
+                    arcTo(
+                        rect = Rect(cx - radius, cy - radius, cx + radius, cy + radius),
+                        startAngleDegrees = startDeg,
+                        sweepAngleDegrees = sweepDeg.coerceIn(-359.5f, 359.5f),
+                        forceMoveTo = false
+                    )
+                    close()
+                }
+            }
+            NleTransitionKind.CONSTANT_POWER -> Unit
+        }
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        // Partner frame layered beneath when previewing a transition across the cut
+        if (partnerBmp != null && partnerAlphaMul > 0.005f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        alpha = (effectiveAlpha * partnerAlphaMul).coerceIn(0f, 1f)
+                        translationX = ((tr.xPct - 0.5f) * stageWidthPx) + partnerTx
+                        translationY = ((tr.yPct - 0.5f) * stageHeightPx) + partnerTy
+                        scaleX = tr.scaleX * partnerScaleMul
+                        scaleY = tr.scaleY * partnerScaleMul
+                        rotationZ = tr.rotationDeg
+                        transformOrigin = TransformOrigin.Center
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                val (pFitW, pFitH) = computeFittedSize(partnerBmp.width, partnerBmp.height, stageWidthPx, stageHeightPx)
+                val pDensity = LocalDensity.current
+                Image(
+                    bitmap = partnerBmp.asImageBitmap(),
+                    contentDescription = null,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.size(with(pDensity) { pFitW.toDp() }, with(pDensity) { pFitH.toDp() })
+                )
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    alpha = (effectiveAlpha * activeAlphaMul).coerceIn(0f, 1f)
+                    translationX = ((tr.xPct - 0.5f) * stageWidthPx) + activeTx
+                    translationY = ((tr.yPct - 0.5f) * stageHeightPx) + activeTy
+                    scaleX = tr.scaleX * activeScaleMul * (if (tr.flipH) -1f else 1f)
+                    scaleY = tr.scaleY * activeScaleMul * (if (tr.flipV) -1f else 1f)
+                    rotationZ = tr.rotationDeg
+                    this.clip = activeClipShape !== RectangleShape
+                    shape = activeClipShape
+                    transformOrigin = TransformOrigin.Center
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            Layout(
             content = {
                 Box(modifier = Modifier.fillMaxSize()) {
                     if ((!showLiveTexture || slot.isFrozenFallback) && backupBmp != null) {
@@ -327,6 +492,7 @@ private fun VideoTrackSurfaceItem(
             layout(fitW, fitH) {
                 placeable.place(0, 0)
             }
+        }
         }
     }
 }

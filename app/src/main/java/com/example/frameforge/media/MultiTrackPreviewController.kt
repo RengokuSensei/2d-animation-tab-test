@@ -70,7 +70,9 @@ class MultiTrackPreviewController(
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private class DecoderSlot(val trackId: String) {
-        var player: ExoPlayer? = null
+        var pooledPlayer: PooledPlayer? = null
+        val player: ExoPlayer?
+            get() = pooledPlayer?.player
         var textureRef: WeakReference<TextureView>? = null
         var loadedUri: String? = null
         var loadedClipId: String? = null
@@ -80,6 +82,10 @@ class MultiTrackPreviewController(
         var videoSize: Pair<Int, Int>? = null
         var renderedFirstFrame: Boolean = false
         var isFrozenError: Boolean = false
+    }
+
+    private class PooledPlayer(val player: ExoPlayer) {
+        var ownerSlot: DecoderSlot? = null
     }
 
     private class AudioDecoderSlot(val trackId: String) {
@@ -94,7 +100,16 @@ class MultiTrackPreviewController(
     }
 
     private val slots = LinkedHashMap<String, DecoderSlot>()
+    private val playerPool = ArrayDeque<PooledPlayer>()
+    private val clipThumbnailCache = object : LinkedHashMap<String, Bitmap>(24, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Bitmap>?): Boolean = size > 24
+    }
     private val audioSlots = LinkedHashMap<String, AudioDecoderSlot>()
+
+    var poolReusesCount: Int = 0
+        private set
+    var playersAllocatedCount: Int = 0
+        private set
     private val _slotStates = MutableStateFlow<Map<String, TrackRenderSlotState>>(emptyMap())
     val slotStates: StateFlow<Map<String, TrackRenderSlotState>> = _slotStates.asStateFlow()
 
@@ -121,7 +136,7 @@ class MultiTrackPreviewController(
         val hwCap = maxDecodersOverride
             ?: HardwareDiagnosticsBridge.profileFlow.value?.maxConcurrentVideoDecoders
             ?: 2
-        return hwCap.coerceIn(1, 4)
+        return hwCap.coerceIn(1, 6)
     }
 
     fun setQualityMode(mode: PreviewQualityMode) {
@@ -157,7 +172,9 @@ class MultiTrackPreviewController(
         audioTracks: List<NleAudioTrack> = emptyList()
     ) {
         AudioMeters.setPlaying(isPlaying)
-        val visibleTracks = tracks.filter { it.isVisible }.sortedBy { it.zOrder }
+        val expandedTracks = NleTimelineEngine.expandGroupedTracksForRendering(tracks)
+        val allExpandedTrackIds = expandedTracks.map { it.id }.toSet()
+        val visibleTracks = expandedTracks.filter { it.isVisible }.sortedBy { it.zOrder }
         val activeVideoEntries = visibleTracks.mapNotNull { track ->
             val clip = track.clips
                 .filter { it.kind == VisualClipKind.VIDEO && !it.sourceUri.isNullOrBlank() }
@@ -171,15 +188,22 @@ class MultiTrackPreviewController(
 
         masterTrackId = liveTracks.firstOrNull()?.first?.id
 
-        // Release slots for tracks no longer in active live set
+        // Park warm ExoPlayers back in decoder pool when tracks go idle or overflow
         val activeLiveIds = liveTracks.map { it.first.id }.toSet()
         slots.keys.filter { it !in activeLiveIds }.forEach { staleId ->
-            releaseSlotPlayer(staleId)
+            parkSlotPlayer(
+                trackId = staleId,
+                maxPoolSize = cap,
+                pruneEmptySlot = staleId !in allExpandedTrackIds
+            )
         }
 
         val warnings = mutableListOf<String>()
         if (overflowTracks.isNotEmpty()) {
-            warnings += "Decoder cap ($cap): freezing ${overflowTracks.joinToString { it.first.name }}"
+            val previewNames = overflowTracks.take(3).joinToString { it.first.name }
+            val extra = overflowTracks.size - 3
+            val suffix = if (extra > 0) " +$extra more" else ""
+            warnings += "Decoder pool ($cap live): ${overflowTracks.size} overflow track(s) frozen ($previewNames$suffix)"
         }
 
         val nextStates = LinkedHashMap<String, TrackRenderSlotState>()
@@ -203,7 +227,7 @@ class MultiTrackPreviewController(
                 trackName = track.name,
                 activeClip = clip,
                 videoSize = slot.videoSize,
-                frozenBitmap = slot.lastValidBitmap ?: VideoFilmstripCache.peekOrRequest(
+                frozenBitmap = slot.lastValidBitmap ?: clipThumbnailCache[clip.id] ?: VideoFilmstripCache.peekOrRequest(
                     clip.sourceUri.orEmpty(),
                     computeSourceTimeMs(clip, timelineMs) * 1_000L
                 ),
@@ -214,8 +238,9 @@ class MultiTrackPreviewController(
 
         overflowTracks.forEach { (track, clip) ->
             val srcUs = computeSourceTimeMs(clip, timelineMs) * 1_000L
-            val fallbackThumb = slots[track.id]?.lastValidBitmap
+            val fallbackThumb = clipThumbnailCache[clip.id]
                 ?: VideoFilmstripCache.peekOrRequest(clip.sourceUri.orEmpty(), srcUs)
+                ?: slots[track.id]?.lastValidBitmap
             nextStates[track.id] = TrackRenderSlotState(
                 trackId = track.id,
                 trackName = track.name,
@@ -329,7 +354,8 @@ class MultiTrackPreviewController(
             slot.lastSeekMs = targetSourceMs
             slot.lastSpeed = speed
             if (slot.lastValidBitmap == null) {
-                slot.lastValidBitmap = VideoFilmstripCache.peekOrRequest(uri, targetSourceMs * 1_000L)
+                slot.lastValidBitmap = clipThumbnailCache[clip.id]
+                    ?: VideoFilmstripCache.peekOrRequest(uri, targetSourceMs * 1_000L)
             }
             exo.setMediaItem(MediaItem.fromUri(toPlayableUri(uri)))
             exo.playbackParameters = PlaybackParameters(speed)
@@ -416,7 +442,25 @@ class MultiTrackPreviewController(
         slot: DecoderSlot,
         isMaster: Boolean
     ): ExoPlayer {
-        slot.player?.let { return it }
+        slot.pooledPlayer?.let {
+            it.ownerSlot = slot
+            return it.player
+        }
+        val pooled = if (playerPool.isNotEmpty()) {
+            poolReusesCount++
+            playerPool.removeFirst()
+        } else {
+            playersAllocatedCount++
+            createPooledPlayer(context)
+        }
+        pooled.ownerSlot = slot
+        pooled.player.repeatMode = Player.REPEAT_MODE_OFF
+        pooled.player.volume = if (isMaster) 1f else 0f
+        slot.pooledPlayer = pooled
+        return pooled.player
+    }
+
+    private fun createPooledPlayer(context: Context): PooledPlayer {
         val maxBuf = if ((HardwareDiagnosticsBridge.profileFlow.value?.previewCacheBudgetMb ?: 64) >= 96) 6000 else 3000
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(1000, maxBuf, 200, 400)
@@ -425,30 +469,32 @@ class MultiTrackPreviewController(
             .setLoadControl(loadControl)
             .build()
         created.repeatMode = Player.REPEAT_MODE_OFF
-        created.volume = if (isMaster) 1f else 0f
+        val pooled = PooledPlayer(created)
         created.addListener(object : Player.Listener {
             override fun onRenderedFirstFrame() {
-                slot.renderedFirstFrame = true
-                slot.isFrozenError = false
-                mainHandler.post { captureSlotBitmap(slot); publishSlotUpdate(slot) }
+                val owner = pooled.ownerSlot ?: return
+                owner.renderedFirstFrame = true
+                owner.isFrozenError = false
+                mainHandler.post { captureSlotBitmap(owner); publishSlotUpdate(owner) }
             }
 
             override fun onVideoSizeChanged(videoSize: VideoSize) {
+                val owner = pooled.ownerSlot ?: return
                 if (videoSize.width > 0 && videoSize.height > 0) {
-                    slot.videoSize = videoSize.width to videoSize.height
-                    publishSlotUpdate(slot)
+                    owner.videoSize = videoSize.width to videoSize.height
+                    publishSlotUpdate(owner)
                 }
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                AppLogger.e("MULTI_PREVIEW", "Decoder fallback on ${slot.trackId}: ${error.errorCodeName}", error)
-                slot.isFrozenError = true
-                captureSlotBitmap(slot)
-                publishSlotUpdate(slot)
+                val owner = pooled.ownerSlot ?: return
+                AppLogger.e("MULTI_PREVIEW", "Decoder fallback on ${owner.trackId}: ${error.errorCodeName}", error)
+                owner.isFrozenError = true
+                captureSlotBitmap(owner)
+                publishSlotUpdate(owner)
             }
         })
-        slot.player = created
-        return created
+        return pooled
     }
 
     private fun publishSlotUpdate(slot: DecoderSlot) {
@@ -476,6 +522,7 @@ class MultiTrackPreviewController(
             tv.getBitmap((srcW * scale).toInt().coerceAtLeast(48), (srcH * scale).toInt().coerceAtLeast(48))
         }.getOrNull() ?: return
         slot.lastValidBitmap = bmp
+        slot.loadedClipId?.let { clipId -> clipThumbnailCache[clipId] = bmp }
     }
 
     private fun syncAudioSlot(
@@ -500,7 +547,12 @@ class MultiTrackPreviewController(
             fadeInMs = clip.fadeInMs,
             fadeOutMs = clip.fadeOutMs
         )
-        val effectiveGain = (trackGain * clip.gain * env).coerceIn(0f, 2f)
+        val cutMult = com.example.frameforge.motion.TransitionEngine.computeAudioCutGainMultiplier(
+            track = track,
+            activeClip = clip,
+            timelineMs = timelineMs
+        )
+        val effectiveGain = (trackGain * clip.gain * env * cutMult).coerceIn(0f, 2f)
         slot.mixProcessor.gain = effectiveGain
         slot.mixProcessor.pan = track.pan.coerceIn(-1f, 1f)
         exo.volume = if (effectiveGain <= 0.0001f) 0f else 1f
@@ -579,17 +631,57 @@ class MultiTrackPreviewController(
         slot.player = null
     }
 
+    private fun parkSlotPlayer(trackId: String, maxPoolSize: Int, pruneEmptySlot: Boolean) {
+        val slot = slots[trackId]
+        if (slot == null) {
+            if (pruneEmptySlot) slots.remove(trackId)
+            return
+        }
+        val pooled = slot.pooledPlayer
+        if (pooled != null) {
+            captureSlotBitmap(slot)
+            slot.textureRef?.get()?.let { tv -> pooled.player.clearVideoTextureView(tv) }
+            pooled.player.playWhenReady = false
+            pooled.player.pause()
+            pooled.player.stop()
+            pooled.player.clearMediaItems()
+            pooled.ownerSlot = null
+            slot.pooledPlayer = null
+            if (playerPool.size < maxPoolSize) {
+                playerPool.addLast(pooled)
+            } else {
+                pooled.player.release()
+            }
+        }
+        slot.loadedUri = null
+        slot.loadedClipId = null
+        slot.lastSeekMs = -1L
+        slot.renderedFirstFrame = false
+        slot.isFrozenError = false
+        if (pruneEmptySlot) {
+            slots.remove(trackId)
+        }
+    }
+
     private fun releaseSlotPlayer(trackId: String) {
         val slot = slots.remove(trackId) ?: return
-        slot.textureRef?.get()?.let { tv -> slot.player?.clearVideoTextureView(tv) }
-        slot.player?.release()
-        slot.player = null
+        val pooled = slot.pooledPlayer ?: return
+        slot.textureRef?.get()?.let { tv -> pooled.player.clearVideoTextureView(tv) }
+        pooled.ownerSlot = null
+        pooled.player.release()
+        slot.pooledPlayer = null
     }
 
     fun releaseAll() {
         scrubScheduler.cancelAll()
         slots.keys.toList().forEach { releaseSlotPlayer(it) }
+        while (playerPool.isNotEmpty()) {
+            playerPool.removeFirst().player.release()
+        }
         audioSlots.keys.toList().forEach { releaseAudioSlotPlayer(it) }
+        clipThumbnailCache.clear()
+        poolReusesCount = 0
+        playersAllocatedCount = 0
         AudioMeters.clear()
         _slotStates.value = emptyMap()
         _decoderWarning.value = null

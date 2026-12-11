@@ -37,6 +37,9 @@ import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.CallSplit
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.Delete
@@ -44,6 +47,7 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Diamond
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FastRewind
+import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Link
@@ -402,6 +406,10 @@ fun VideoTimelinePanel(
     onTrimAudioOut: (String, Long) -> Unit = { _, _ -> },
     onMoveAudioClip: (String, String?, Long, Boolean) -> Long? = { _, _, _, _ -> null },
     onPreviewMoveAudioClip: (String, String?, Long, Boolean) -> NleTimelineEngine.ClipMovePreview? = { _, _, _, _ -> null },
+    onMergeTrackDown: (String) -> Unit = {},
+    onGroupTracks: () -> Unit = {},
+    onOpenVisualTransitionPicker: (String) -> Unit = {},
+    onOpenAudioTransitionPicker: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val tracks = remember(project.videoTracks, project.videoTrack) {
@@ -481,6 +489,22 @@ fun VideoTimelinePanel(
                     Icon(Icons.Default.Add, contentDescription = "Add Audio Track", tint = StudioTheme.AudioCyan, modifier = Modifier.size(13.dp))
                     Text("Audio", color = StudioTheme.TextPrimary, fontSize = 10.sp, fontWeight = FontWeight.Medium)
                 }
+                val canGroup = tracks.count { !it.isLocked && it.clips.isNotEmpty() } >= 2
+                Row(
+                    modifier = Modifier
+                        .alpha(if (canGroup) 1f else 0.45f)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(StudioTheme.PanelElevated)
+                        .border(1.dp, StudioTheme.HairlineBright, RoundedCornerShape(6.dp))
+                        .clickable(enabled = canGroup, onClick = onGroupTracks)
+                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                        .testTag("timeline_group_btn"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(Icons.Default.Layers, contentDescription = "Group Tracks", tint = StudioTheme.AudioEmerald, modifier = Modifier.size(13.dp))
+                    Text("Group", color = StudioTheme.TextPrimary, fontSize = 10.sp, fontWeight = FontWeight.Medium)
+                }
             }
 
             Row(
@@ -536,10 +560,10 @@ fun VideoTimelinePanel(
                 .fillMaxWidth()
                 .weight(1f)
         ) {
-            // Left Track Headers Column (widened to 128dp so V2/V3 never squeeze beside Delete)
+            // Left Track Headers Column (144dp accommodates M↓ Merge, Visible, Lock, Delete)
             Column(
                 modifier = Modifier
-                    .width(128.dp)
+                    .width(144.dp)
                     .fillMaxHeight()
                     .background(StudioTheme.SidebarSurface)
             ) {
@@ -570,8 +594,10 @@ fun VideoTimelinePanel(
                         TrackHeaderCell(
                             track = track,
                             canDelete = tracks.size > 1 && track.clips.isEmpty(),
+                            canMergeDown = track.zOrder > 0 && !track.isLocked && track.clips.isNotEmpty(),
                             onToggleVisible = { onToggleTrackVisible(track.id) },
                             onToggleLock = { onToggleTrackLock(track.id) },
+                            onMergeDown = { onMergeTrackDown(track.id) },
                             onDelete = { onDeleteEmptyTrack(track.id) }
                         )
                         StudioHairlineHorizontal()
@@ -684,7 +710,8 @@ fun VideoTimelinePanel(
                                     onClearSnapGuide = {
                                         activeSnapGuideMs = null
                                         activeDragGhost = null
-                                    }
+                                    },
+                                    onOpenCutTransition = onOpenVisualTransitionPicker
                                 )
                                 StudioHairlineHorizontal()
                             }
@@ -733,7 +760,8 @@ fun VideoTimelinePanel(
                                     onClearSnapGuide = {
                                         activeSnapGuideMs = null
                                         activeDragGhost = null
-                                    }
+                                    },
+                                    onOpenAudioTransition = onOpenAudioTransitionPicker
                                 )
                                 StudioHairlineHorizontal()
                             }
@@ -785,8 +813,10 @@ fun VideoTimelinePanel(
 private fun TrackHeaderCell(
     track: NleVideoTrack,
     canDelete: Boolean,
+    canMergeDown: Boolean = false,
     onToggleVisible: () -> Unit,
     onToggleLock: () -> Unit,
+    onMergeDown: () -> Unit = {},
     onDelete: () -> Unit
 ) {
     Row(
@@ -849,6 +879,24 @@ private fun TrackHeaderCell(
                     tint = if (track.isLocked) StudioTheme.WarnAmber else StudioTheme.TextMuted,
                     modifier = Modifier.size(14.dp)
                 )
+            }
+            if (canMergeDown) {
+                Box(
+                    modifier = Modifier
+                        .size(22.dp)
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(StudioTheme.VideoIndigo.copy(alpha = 0.22f))
+                        .clickable(onClick = onMergeDown)
+                        .testTag("track_merge_${track.id}"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.ArrowDownward,
+                        contentDescription = "Merge Track Down",
+                        tint = StudioTheme.AudioCyan,
+                        modifier = Modifier.size(13.dp)
+                    )
+                }
             }
             if (canDelete) {
                 Box(
@@ -962,7 +1010,8 @@ private fun TrackLaneRow(
     onPreviewMove: (String, String, Long) -> NleTimelineEngine.ClipMovePreview?,
     onDragActiveChange: (Boolean) -> Unit,
     onSnapGuide: (Long?) -> Unit,
-    onClearSnapGuide: () -> Unit
+    onClearSnapGuide: () -> Unit,
+    onOpenCutTransition: (String) -> Unit = {}
 ) {
     val filmstripRevision by VideoFilmstripCache.revision.collectAsState()
     val density = LocalDensity.current
@@ -997,10 +1046,10 @@ private fun TrackLaneRow(
             val leftPx = (clip.timelineStartMs * pxPerMs).roundToInt()
             val widthPx = (clip.durationMs * pxPerMs).roundToInt().coerceAtLeast(36)
             val widthDp = with(density) { widthPx.toDp() }
-            val accentColor = if (clip.kind == VisualClipKind.DRAWING_STICKER) {
-                StudioTheme.CoralAccent
-            } else {
-                StudioTheme.VideoIndigo
+            val accentColor = when (clip.kind) {
+                VisualClipKind.DRAWING_STICKER -> StudioTheme.CoralAccent
+                VisualClipKind.GROUP -> StudioTheme.AudioEmerald
+                else -> StudioTheme.VideoIndigo
             }
             var clipRootPos by remember(clip.id, track.id) { mutableStateOf(Offset.Zero) }
             val latestStartMs by rememberUpdatedState(clip.timelineStartMs)
@@ -1077,7 +1126,18 @@ private fun TrackLaneRow(
                             .background(Color.Black.copy(alpha = 0.55f))
                             .padding(horizontal = 4.dp, vertical = 1.dp)
                     )
-                    if (clip.kind == VisualClipKind.VIDEO && kotlin.math.abs(clip.speed - 1.0f) > 0.05f) {
+                    if (clip.kind == VisualClipKind.GROUP) {
+                        Text(
+                            text = "GRP·${clip.groupedTracks.size}T",
+                            color = StudioTheme.AudioEmerald,
+                            fontSize = 8.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(Color.Black.copy(alpha = 0.65f))
+                                .padding(horizontal = 4.dp, vertical = 1.dp)
+                        )
+                    } else if (clip.kind == VisualClipKind.VIDEO && kotlin.math.abs(clip.speed - 1.0f) > 0.05f) {
                         Text(
                             text = "${clip.speed}x",
                             color = StudioTheme.WarnAmber,
@@ -1126,6 +1186,16 @@ private fun TrackLaneRow(
                 }
             }
         }
+        // Clickable between-clip '+' / active transition badges on touching cut boundaries (Klipp EdgeTransition style)
+        NleTimelineEngine.findTouchingCutPairs(track).forEach { (_, clipB) ->
+            CutTransitionEdgeBadge(
+                cutXpx = (clipB.timelineStartMs * pxPerMs).roundToInt(),
+                hasTransition = clipB.inTransition != null,
+                accentColor = StudioTheme.CoralAccent,
+                tag = "cut_transition_${clipB.id}",
+                onClick = { onOpenCutTransition(clipB.id) }
+            )
+        }
         if (targetGhost != null) {
             CrossTrackDropGhostOverlay(
                 ghost = targetGhost,
@@ -1133,6 +1203,38 @@ private fun TrackLaneRow(
                 accentColor = StudioTheme.CoralAccent
             )
         }
+    }
+}
+
+@Composable
+private fun CutTransitionEdgeBadge(
+    cutXpx: Int,
+    hasTransition: Boolean,
+    accentColor: Color,
+    tag: String,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .offset { IntOffset((cutXpx - 18).coerceAtLeast(0), 15) }
+            .size(22.dp)
+            .clip(CircleShape)
+            .background(if (hasTransition) accentColor else StudioTheme.PanelElevated.copy(alpha = 0.94f))
+            .border(
+                1.dp,
+                if (hasTransition) Color.White else StudioTheme.HairlineBright,
+                CircleShape
+            )
+            .clickable(onClick = onClick)
+            .testTag(tag),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = if (hasTransition) Icons.Default.AutoAwesome else Icons.Default.Add,
+            contentDescription = if (hasTransition) "Edit Transition" else "Add Transition",
+            tint = if (hasTransition) Color.White else StudioTheme.TextPrimary,
+            modifier = Modifier.size(12.dp)
+        )
     }
 }
 
@@ -1343,7 +1445,8 @@ private fun AudioTrackLaneRow(
     onPreviewMove: (String, String, Long) -> NleTimelineEngine.ClipMovePreview?,
     onDragActiveChange: (Boolean) -> Unit,
     onSnapGuide: (Long?) -> Unit,
-    onClearSnapGuide: () -> Unit
+    onClearSnapGuide: () -> Unit,
+    onOpenAudioTransition: (String) -> Unit = {}
 ) {
     val density = LocalDensity.current
     val isDropTarget = targetGhost != null && targetGhost.sourceTrackId != track.id
@@ -1528,6 +1631,15 @@ private fun AudioTrackLaneRow(
                     )
                 }
             }
+        }
+        NleTimelineEngine.findTouchingAudioCutPairs(track).forEach { (_, clipB) ->
+            CutTransitionEdgeBadge(
+                cutXpx = (clipB.timelineStartMs * pxPerMs).roundToInt(),
+                hasTransition = clipB.inTransition != null,
+                accentColor = StudioTheme.AudioCyan,
+                tag = "audio_cut_transition_${clipB.id}",
+                onClick = { onOpenAudioTransition(clipB.id) }
+            )
         }
         if (targetGhost != null) {
             CrossTrackDropGhostOverlay(

@@ -15,8 +15,9 @@ https://github.com/Comett1225/AbsentMotion
 Audited baseline: main @ f6b94427 (android/src/main/kotlin & shared/kotlin/app/absentmotion/ui)
 Adapted/inspired modules: ProbeGuard (startup crash guard), GpuAndCodecProbe
 (hardware capability scanning), ThermalAndStallMonitor, VideoEditorScreen
-landscape workspace shell, and Portrait/adaptive editor dock & clip quick-action
-ergonomics (excluding VideoDownloader / VideoFetcher).
+landscape workspace shell, Portrait/adaptive editor dock & clip quick-action
+ergonomics (excluding VideoDownloader / VideoFetcher), and track Group / Merge
+collapse ergonomics (GroupActions.kt / Motions.kt).
 
 Anyone who redistributes AbsentMotion or builds on it must keep this NOTICE
 file and show the credit above where their app lists licences or credits.
@@ -34,8 +35,10 @@ GpuAndCodecProbe.kt (decoder concurrency/calibration concepts),
 ThermalAndStallMonitor.kt (API 30+ ApplicationExitInfo crash tombstones),
 StudioAppearance / StudioSettingsSheet (UiLook immersive fullscreen bars,
 displayCutout safeArea insets, Keep Screen On, and LocalDensity/Configuration
-UI scaling from Appearance.kt / Settings.kt / Theme.kt), and Portrait editor
-header/dock ergonomics (Shell.kt).
+UI scaling from Appearance.kt / Settings.kt / Theme.kt), Portrait editor
+header/dock ergonomics (Shell.kt), ForwardedOverlaySettings 6-getter explicit
+Java default-method forwarding fix (Layers.kt commit 329107d3), and cut-point
+TransitionPickerSheet / EdgeTransition single-undo UX (EdgeTransition.kt).
 
 3. Videomator (GNU Affero General Public License v3.0)
 --------------------------------------------------------------------------------

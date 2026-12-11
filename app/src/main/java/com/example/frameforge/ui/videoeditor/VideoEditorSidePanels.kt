@@ -379,7 +379,10 @@ internal data class VideoDrawerCallbacks(
     val onJumpToTimelineMs: (Long) -> Unit = {},
     val onToggleKeyframeAtPlayhead: (String) -> Unit = {},
     val onClearAllKeyframes: (String) -> Unit = {},
-    val onUpdateSegmentCurve: (String, Long, MotionEasingPreset, Float, Float, Float, Float) -> Unit = { _, _, _, _, _, _, _ -> }
+    val onUpdateSegmentCurve: (String, Long, MotionEasingPreset, Float, Float, Float, Float) -> Unit = { _, _, _, _, _, _, _ -> },
+    val onUngroupClip: (String) -> Unit = {},
+    val onOpenVisualTransitionPicker: (String) -> Unit = {},
+    val onOpenAudioTransitionPicker: (String) -> Unit = {}
 )
 
 @Composable
@@ -554,7 +557,8 @@ internal fun VideoDrawerHeaderAndBody(
                     onDuplicateAudioClip = callbacks.onDuplicateAudioClip,
                     onDeleteAudioClip = callbacks.onDeleteAudioClip,
                     onRippleDeleteAudioClip = callbacks.onRippleDeleteAudioClip,
-                    onMoveAudioClipToTrack = callbacks.onMoveAudioClipToTrack
+                    onMoveAudioClipToTrack = callbacks.onMoveAudioClipToTrack,
+                    onOpenAudioTransitionPicker = callbacks.onOpenAudioTransitionPicker
                 )
                 VideoDrawerTab.STICKER -> StickerDrawerContent(
                     drawProjects = drawProjects,
@@ -586,7 +590,10 @@ internal fun VideoDrawerHeaderAndBody(
                     onJumpToTimelineMs = callbacks.onJumpToTimelineMs,
                     onToggleKeyframeAtPlayhead = callbacks.onToggleKeyframeAtPlayhead,
                     onClearAllKeyframes = callbacks.onClearAllKeyframes,
-                    onUpdateSegmentCurve = callbacks.onUpdateSegmentCurve
+                    onUpdateSegmentCurve = callbacks.onUpdateSegmentCurve,
+                    onUngroupClip = callbacks.onUngroupClip,
+                    onOpenVisualTransitionPicker = callbacks.onOpenVisualTransitionPicker,
+                    onOpenAudioTransitionPicker = callbacks.onOpenAudioTransitionPicker
                 )
             }
         }
@@ -758,7 +765,8 @@ private fun AudioDrawerContent(
     onDuplicateAudioClip: (String) -> Unit,
     onDeleteAudioClip: (String) -> Unit,
     onRippleDeleteAudioClip: (String) -> Unit,
-    onMoveAudioClipToTrack: (String, String) -> Unit
+    onMoveAudioClipToTrack: (String, String) -> Unit,
+    onOpenAudioTransitionPicker: (String) -> Unit = {}
 ) {
     Button(
         onClick = onImportAudio,
@@ -846,7 +854,8 @@ private fun AudioDrawerContent(
             onDuplicateAudioClip = onDuplicateAudioClip,
             onDeleteAudioClip = onDeleteAudioClip,
             onRippleDeleteAudioClip = onRippleDeleteAudioClip,
-            onMoveAudioClipToTrack = onMoveAudioClipToTrack
+            onMoveAudioClipToTrack = onMoveAudioClipToTrack,
+            onOpenAudioTransitionPicker = onOpenAudioTransitionPicker
         )
     }
 
@@ -967,7 +976,8 @@ private fun AudioClipInspectorBlock(
     onDuplicateAudioClip: (String) -> Unit,
     onDeleteAudioClip: (String) -> Unit,
     onRippleDeleteAudioClip: (String) -> Unit,
-    onMoveAudioClipToTrack: (String, String) -> Unit
+    onMoveAudioClipToTrack: (String, String) -> Unit,
+    onOpenAudioTransitionPicker: (String) -> Unit = {}
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
@@ -1019,6 +1029,15 @@ private fun AudioClipInspectorBlock(
                 onRippleDeleteAudioClip(clip.id)
             }
         }
+        val audioTouchesPrev = track?.let { t ->
+            NleTimelineEngine.findTouchingAudioCutPairs(t).any { it.second.id == clip.id }
+        } == true
+        if (audioTouchesPrev || clip.inTransition != null) {
+            val trLabel = clip.inTransition?.let { "${it.kind.label} (${it.durationMs}ms)" } ?: "Add Cut Crossfade"
+            SmallActionPill(trLabel, StudioTheme.AudioCyan, Modifier.fillMaxWidth()) {
+                onOpenAudioTransitionPicker(clip.id)
+            }
+        }
     }
 }
 
@@ -1048,7 +1067,10 @@ private fun InspectorDrawerContent(
     onJumpToTimelineMs: (Long) -> Unit = {},
     onToggleKeyframeAtPlayhead: (String) -> Unit = {},
     onClearAllKeyframes: (String) -> Unit = {},
-    onUpdateSegmentCurve: (String, Long, MotionEasingPreset, Float, Float, Float, Float) -> Unit = { _, _, _, _, _, _, _ -> }
+    onUpdateSegmentCurve: (String, Long, MotionEasingPreset, Float, Float, Float, Float) -> Unit = { _, _, _, _, _, _, _ -> },
+    onUngroupClip: (String) -> Unit = {},
+    onOpenVisualTransitionPicker: (String) -> Unit = {},
+    onOpenAudioTransitionPicker: (String) -> Unit = {}
 ) {
     if (selectedClip == null && selectedAudioClip != null) {
         AudioClipInspectorBlock(
@@ -1061,7 +1083,8 @@ private fun InspectorDrawerContent(
             onDuplicateAudioClip = onDuplicateAudioClip,
             onDeleteAudioClip = onDeleteAudioClip,
             onRippleDeleteAudioClip = onRippleDeleteAudioClip,
-            onMoveAudioClipToTrack = onMoveAudioClipToTrack
+            onMoveAudioClipToTrack = onMoveAudioClipToTrack,
+            onOpenAudioTransitionPicker = onOpenAudioTransitionPicker
         )
         return
     }
@@ -1207,6 +1230,28 @@ private fun InspectorDrawerContent(
             modifier = Modifier.weight(1f)
         ) {
             onRippleDeleteClip(selectedClip.id)
+        }
+    }
+    if (selectedClip.kind == VisualClipKind.GROUP) {
+        SmallActionPill(
+            text = "Ungroup Tracks (${selectedClip.groupedTracks.size})",
+            color = StudioTheme.AudioEmerald,
+            modifier = Modifier.fillMaxWidth().testTag("inspector_ungroup_btn")
+        ) {
+            onUngroupClip(selectedClip.id)
+        }
+    }
+    val visualTouchesPrev = selectedTrack?.let { t ->
+        NleTimelineEngine.findTouchingCutPairs(t).any { it.second.id == selectedClip.id }
+    } == true
+    if (visualTouchesPrev || selectedClip.inTransition != null) {
+        val trLabel = selectedClip.inTransition?.let { "Cut: ${it.kind.label} (${it.durationMs}ms)" } ?: "Add Cut Transition"
+        SmallActionPill(
+            text = trLabel,
+            color = StudioTheme.CoralAccent,
+            modifier = Modifier.fillMaxWidth().testTag("inspector_transition_btn")
+        ) {
+            onOpenVisualTransitionPicker(selectedClip.id)
         }
     }
 

@@ -217,7 +217,11 @@ object GpuAndCodecProbe {
         val avcDecCaps = runCatching { hwAvcDec?.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC) }.getOrNull()
 
         val rawMaxInstances = runCatching { avcDecCaps?.maxSupportedInstances }.getOrNull() ?: 4
-        val ramCap = if (totalRamMb <= 4096) 2 else 4
+        val ramCap = when {
+            totalRamMb <= 4096 -> 2
+            totalRamMb >= 7500 && rawMaxInstances >= 12 -> 6
+            else -> 4
+        }
         val maxConcurrentDecoders = rawMaxInstances.coerceIn(1, ramCap)
 
         val supportsAvc4k = avcCaps?.isSizeSupported(3840, 2160) == true

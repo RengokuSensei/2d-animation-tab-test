@@ -422,6 +422,13 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         pushHistory = { pushHistory() },
         showStatus = { showStatus(it) }
     )
+    val nleOpsController = com.example.frameforge.motion.NleTransitionAndGroupController(
+        getProject = { _project.value },
+        setProject = { _project.value = it },
+        pushHistory = { pushHistory() },
+        showStatus = { showStatus(it) },
+        onSelectClip = { id -> _selectedNleClipId.value = id }
+    )
     val canUndoFlow: StateFlow<Boolean> = paintingController.canUndo
     val canRedoFlow: StateFlow<Boolean> = paintingController.canRedo
 

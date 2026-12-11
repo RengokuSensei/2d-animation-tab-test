@@ -17,8 +17,10 @@ import com.example.frameforge.model.EasingCurve
 import com.example.frameforge.model.FillRect
 import com.example.frameforge.model.NleAudioClip
 import com.example.frameforge.model.NleAudioTrack
+import com.example.frameforge.model.NleClipTransition
 import com.example.frameforge.model.NleSchemaMigration
 import com.example.frameforge.model.NleTransform
+import com.example.frameforge.model.NleTransitionKind
 import com.example.frameforge.model.NleVideoTrack
 import com.example.frameforge.model.NleVisualClip
 import com.example.frameforge.model.ObjectTransformTrack
@@ -629,75 +631,9 @@ class ProjectStorage(private val context: Context) {
         }
         root.put("objectTracks", objArr)
 
-        // Schema v3 Multi-Track Visual Tracks (V1..Vn)
+        // Schema v3+ Multi-Track Visual Tracks (V1..Vn)
         if (p.videoTracks.isNotEmpty()) {
-            val vTracksArr = JSONArray()
-            p.videoTracks.forEach { track ->
-                val tClipsArr = JSONArray()
-                track.clips.forEach { clip ->
-                    tClipsArr.put(JSONObject().apply {
-                        put("id", clip.id)
-                        put("kind", clip.kind.name)
-                        put("title", clip.title)
-                        put("timelineStartMs", clip.timelineStartMs)
-                        put("durationMs", clip.durationMs)
-                        put("sourceStartMs", clip.sourceStartMs)
-                        put("sourceDurationMs", clip.sourceDurationMs)
-                        put("speed", clip.speed.toDouble())
-                        put("colorHex", clip.colorHex)
-                        put("sourceUri", clip.sourceUri ?: "")
-                        put("sourceProjectId", clip.sourceProjectId ?: "")
-                        put("animated", clip.animated)
-                        put("frameRate", clip.frameRate)
-                        put("keyframeTrackId", clip.keyframeTrackId ?: "")
-                        if (clip.transformKeyframes.isNotEmpty()) {
-                            val kfArr = JSONArray()
-                            clip.transformKeyframes.forEach { kf ->
-                                kfArr.put(JSONObject().apply {
-                                    put("timeOffsetMs", kf.timeOffsetMs)
-                                    put("easing", kf.easing.name)
-                                    put("bx1", kf.bezierX1.toDouble())
-                                    put("by1", kf.bezierY1.toDouble())
-                                    put("bx2", kf.bezierX2.toDouble())
-                                    put("by2", kf.bezierY2.toDouble())
-                                    put("transform", JSONObject().apply {
-                                        put("xPct", kf.transform.xPct.toDouble())
-                                        put("yPct", kf.transform.yPct.toDouble())
-                                        put("scaleX", kf.transform.scaleX.toDouble())
-                                        put("scaleY", kf.transform.scaleY.toDouble())
-                                        put("rotationDeg", kf.transform.rotationDeg.toDouble())
-                                        put("opacity", kf.transform.opacity.toDouble())
-                                        put("flipH", kf.transform.flipH)
-                                        put("flipV", kf.transform.flipV)
-                                    })
-                                })
-                            }
-                            put("transformKeyframes", kfArr)
-                        }
-                        put("transform", JSONObject().apply {
-                            put("xPct", clip.transform.xPct.toDouble())
-                            put("yPct", clip.transform.yPct.toDouble())
-                            put("scaleX", clip.transform.scaleX.toDouble())
-                            put("scaleY", clip.transform.scaleY.toDouble())
-                            put("rotationDeg", clip.transform.rotationDeg.toDouble())
-                            put("opacity", clip.transform.opacity.toDouble())
-                            put("flipH", clip.transform.flipH)
-                            put("flipV", clip.transform.flipV)
-                        })
-                    })
-                }
-                vTracksArr.put(JSONObject().apply {
-                    put("id", track.id)
-                    put("name", track.name)
-                    put("zOrder", track.zOrder)
-                    put("isVisible", track.isVisible)
-                    put("isLocked", track.isLocked)
-                    put("blendMode", track.blendMode.name)
-                    put("opacity", track.opacity.toDouble())
-                    put("clips", tClipsArr)
-                })
-            }
-            root.put("videoTracks", vTracksArr)
+            root.put("videoTracks", serializeVideoTracksArray(p.videoTracks))
         }
 
         // Schema v3 Multi-Track Audio Tracks (A1..An)
@@ -722,6 +658,9 @@ class ProjectStorage(private val context: Context) {
                         put("fadeOutMs", clip.fadeOutMs)
                         put("isVoiceover", clip.isVoiceover)
                         put("waveformPeaks", peaksArr)
+                        clip.inTransition?.let { tr ->
+                            put("inTransition", serializeTransition(tr))
+                        }
                     })
                 }
                 aTracksArr.put(JSONObject().apply {
@@ -1051,107 +990,7 @@ class ProjectStorage(private val context: Context) {
         val videoTracks = mutableListOf<NleVideoTrack>()
         val vTracksArr = json.optJSONArray("videoTracks")
         if (vTracksArr != null) {
-            for (i in 0 until vTracksArr.length()) {
-                val tObj = vTracksArr.getJSONObject(i)
-                val blendName = tObj.optString("blendMode", BlendModeType.NORMAL.name)
-                val blend = try { BlendModeType.valueOf(blendName) } catch (_: Exception) { BlendModeType.NORMAL }
-                val parsedClips = mutableListOf<NleVisualClip>()
-                val tcArr = tObj.optJSONArray("clips")
-                if (tcArr != null) {
-                    for (j in 0 until tcArr.length()) {
-                        val cObj = tcArr.getJSONObject(j)
-                        val kindName = cObj.optString("kind", VisualClipKind.VIDEO.name)
-                        val kind = try { VisualClipKind.valueOf(kindName) } catch (_: Exception) { VisualClipKind.VIDEO }
-                        val trObj = cObj.optJSONObject("transform")
-                        val tr = if (trObj != null) {
-                            NleTransform(
-                                xPct = trObj.optDouble("xPct", 0.5).toFloat(),
-                                yPct = trObj.optDouble("yPct", 0.5).toFloat(),
-                                scaleX = trObj.optDouble("scaleX", 1.0).toFloat(),
-                                scaleY = trObj.optDouble("scaleY", 1.0).toFloat(),
-                                rotationDeg = trObj.optDouble("rotationDeg", 0.0).toFloat(),
-                                opacity = trObj.optDouble("opacity", 1.0).toFloat(),
-                                flipH = trObj.optBoolean("flipH", false),
-                                flipV = trObj.optBoolean("flipV", false)
-                            )
-                        } else {
-                            NleTransform()
-                        }
-                        val parsedKfs = mutableListOf<com.example.frameforge.model.NleTransformKeyframe>()
-                        val kfArr = cObj.optJSONArray("transformKeyframes")
-                        if (kfArr != null) {
-                            for (kIdx in 0 until kfArr.length()) {
-                                val kObj = kfArr.optJSONObject(kIdx) ?: continue
-                                val easeName = kObj.optString(
-                                    "easing",
-                                    com.example.frameforge.model.MotionEasingPreset.EASE_IN_OUT.name
-                                )
-                                val preset = try {
-                                    com.example.frameforge.model.MotionEasingPreset.valueOf(easeName)
-                                } catch (_: Exception) {
-                                    com.example.frameforge.model.MotionEasingPreset.EASE_IN_OUT
-                                }
-                                val ktObj = kObj.optJSONObject("transform")
-                                val kTr = if (ktObj != null) {
-                                    NleTransform(
-                                        xPct = ktObj.optDouble("xPct", 0.5).toFloat(),
-                                        yPct = ktObj.optDouble("yPct", 0.5).toFloat(),
-                                        scaleX = ktObj.optDouble("scaleX", 1.0).toFloat(),
-                                        scaleY = ktObj.optDouble("scaleY", 1.0).toFloat(),
-                                        rotationDeg = ktObj.optDouble("rotationDeg", 0.0).toFloat(),
-                                        opacity = ktObj.optDouble("opacity", 1.0).toFloat(),
-                                        flipH = ktObj.optBoolean("flipH", false),
-                                        flipV = ktObj.optBoolean("flipV", false)
-                                    )
-                                } else tr
-                                parsedKfs.add(
-                                    com.example.frameforge.model.NleTransformKeyframe(
-                                        timeOffsetMs = kObj.optLong("timeOffsetMs", 0L).coerceAtLeast(0L),
-                                        transform = kTr,
-                                        easing = preset,
-                                        bezierX1 = kObj.optDouble("bx1", preset.cx1.toDouble()).toFloat(),
-                                        bezierY1 = kObj.optDouble("by1", preset.cy1.toDouble()).toFloat(),
-                                        bezierX2 = kObj.optDouble("bx2", preset.cx2.toDouble()).toFloat(),
-                                        bezierY2 = kObj.optDouble("by2", preset.cy2.toDouble()).toFloat()
-                                    )
-                                )
-                            }
-                        }
-                        parsedClips.add(
-                            NleVisualClip(
-                                id = cObj.optString("id", java.util.UUID.randomUUID().toString()),
-                                kind = kind,
-                                title = cObj.optString("title", "Clip"),
-                                timelineStartMs = cObj.optLong("timelineStartMs", 0L),
-                                durationMs = cObj.optLong("durationMs", 2_000L),
-                                sourceStartMs = cObj.optLong("sourceStartMs", 0L),
-                                sourceDurationMs = cObj.optLong("sourceDurationMs", 0L),
-                                speed = cObj.optDouble("speed", 1.0).toFloat(),
-                                colorHex = cObj.optLong("colorHex", 0xFF6C7BFF),
-                                sourceUri = cObj.optString("sourceUri", "").ifEmpty { null },
-                                sourceProjectId = cObj.optString("sourceProjectId", "").ifEmpty { null },
-                                animated = cObj.optBoolean("animated", false),
-                                frameRate = cObj.optInt("frameRate", 24),
-                                transform = tr,
-                                keyframeTrackId = cObj.optString("keyframeTrackId", "").ifEmpty { null },
-                                transformKeyframes = parsedKfs.sortedBy { it.timeOffsetMs }
-                            )
-                        )
-                    }
-                }
-                videoTracks.add(
-                    NleVideoTrack(
-                        id = tObj.optString("id", "track_v${i + 1}"),
-                        name = tObj.optString("name", "V${i + 1}"),
-                        zOrder = tObj.optInt("zOrder", i),
-                        isVisible = tObj.optBoolean("isVisible", true),
-                        isLocked = tObj.optBoolean("isLocked", false),
-                        blendMode = blend,
-                        opacity = tObj.optDouble("opacity", 1.0).toFloat(),
-                        clips = parsedClips
-                    )
-                )
-            }
+            videoTracks.addAll(deserializeVideoTracksArray(vTracksArr))
         } else {
             videoTracks.addAll(
                 NleSchemaMigration.migrateLegacyVideoTrack(
@@ -1195,7 +1034,8 @@ class ProjectStorage(private val context: Context) {
                                 fadeInMs = cObj.optLong("fadeInMs", 0L),
                                 fadeOutMs = cObj.optLong("fadeOutMs", 0L),
                                 isVoiceover = cObj.optBoolean("isVoiceover", false),
-                                waveformPeaks = peaks
+                                waveformPeaks = peaks,
+                                inTransition = deserializeTransition(cObj.optJSONObject("inTransition"))
                             )
                         )
                     }
@@ -1241,5 +1081,206 @@ class ProjectStorage(private val context: Context) {
             createdAt = createdAt,
             updatedAt = System.currentTimeMillis()
         )
+    }
+
+    private fun serializeTransition(tr: NleClipTransition): JSONObject = JSONObject().apply {
+        put("kind", tr.kind.name)
+        put("durationMs", tr.durationMs)
+    }
+
+    private fun deserializeTransition(obj: JSONObject?): NleClipTransition? {
+        if (obj == null) return null
+        val kindName = obj.optString("kind", NleTransitionKind.CROSS_DISSOLVE.name)
+        val kind = try { NleTransitionKind.valueOf(kindName) } catch (_: Exception) { NleTransitionKind.CROSS_DISSOLVE }
+        return NleClipTransition(
+            kind = kind,
+            durationMs = obj.optLong("durationMs", 500L).coerceIn(100L, 4_000L)
+        )
+    }
+
+    private fun serializeVideoTracksArray(tracks: List<NleVideoTrack>): JSONArray {
+        val vTracksArr = JSONArray()
+        tracks.forEach { track ->
+            val tClipsArr = JSONArray()
+            track.clips.forEach { clip ->
+                tClipsArr.put(JSONObject().apply {
+                    put("id", clip.id)
+                    put("kind", clip.kind.name)
+                    put("title", clip.title)
+                    put("timelineStartMs", clip.timelineStartMs)
+                    put("durationMs", clip.durationMs)
+                    put("sourceStartMs", clip.sourceStartMs)
+                    put("sourceDurationMs", clip.sourceDurationMs)
+                    put("speed", clip.speed.toDouble())
+                    put("colorHex", clip.colorHex)
+                    put("sourceUri", clip.sourceUri ?: "")
+                    put("sourceProjectId", clip.sourceProjectId ?: "")
+                    put("animated", clip.animated)
+                    put("frameRate", clip.frameRate)
+                    put("keyframeTrackId", clip.keyframeTrackId ?: "")
+                    clip.inTransition?.let { tr ->
+                        put("inTransition", serializeTransition(tr))
+                    }
+                    if (clip.groupedTracks.isNotEmpty()) {
+                        put("groupedTracks", serializeVideoTracksArray(clip.groupedTracks))
+                    }
+                    if (clip.transformKeyframes.isNotEmpty()) {
+                        val kfArr = JSONArray()
+                        clip.transformKeyframes.forEach { kf ->
+                            kfArr.put(JSONObject().apply {
+                                put("timeOffsetMs", kf.timeOffsetMs)
+                                put("easing", kf.easing.name)
+                                put("bx1", kf.bezierX1.toDouble())
+                                put("by1", kf.bezierY1.toDouble())
+                                put("bx2", kf.bezierX2.toDouble())
+                                put("by2", kf.bezierY2.toDouble())
+                                put("transform", JSONObject().apply {
+                                    put("xPct", kf.transform.xPct.toDouble())
+                                    put("yPct", kf.transform.yPct.toDouble())
+                                    put("scaleX", kf.transform.scaleX.toDouble())
+                                    put("scaleY", kf.transform.scaleY.toDouble())
+                                    put("rotationDeg", kf.transform.rotationDeg.toDouble())
+                                    put("opacity", kf.transform.opacity.toDouble())
+                                    put("flipH", kf.transform.flipH)
+                                    put("flipV", kf.transform.flipV)
+                                })
+                            })
+                        }
+                        put("transformKeyframes", kfArr)
+                    }
+                    put("transform", JSONObject().apply {
+                        put("xPct", clip.transform.xPct.toDouble())
+                        put("yPct", clip.transform.yPct.toDouble())
+                        put("scaleX", clip.transform.scaleX.toDouble())
+                        put("scaleY", clip.transform.scaleY.toDouble())
+                        put("rotationDeg", clip.transform.rotationDeg.toDouble())
+                        put("opacity", clip.transform.opacity.toDouble())
+                        put("flipH", clip.transform.flipH)
+                        put("flipV", clip.transform.flipV)
+                    })
+                })
+            }
+            vTracksArr.put(JSONObject().apply {
+                put("id", track.id)
+                put("name", track.name)
+                put("zOrder", track.zOrder)
+                put("isVisible", track.isVisible)
+                put("isLocked", track.isLocked)
+                put("blendMode", track.blendMode.name)
+                put("opacity", track.opacity.toDouble())
+                put("clips", tClipsArr)
+            })
+        }
+        return vTracksArr
+    }
+
+    private fun deserializeVideoTracksArray(vTracksArr: JSONArray): List<NleVideoTrack> {
+        val videoTracks = mutableListOf<NleVideoTrack>()
+        for (i in 0 until vTracksArr.length()) {
+            val tObj = vTracksArr.getJSONObject(i)
+            val blendName = tObj.optString("blendMode", BlendModeType.NORMAL.name)
+            val blend = try { BlendModeType.valueOf(blendName) } catch (_: Exception) { BlendModeType.NORMAL }
+            val parsedClips = mutableListOf<NleVisualClip>()
+            val tcArr = tObj.optJSONArray("clips")
+            if (tcArr != null) {
+                for (j in 0 until tcArr.length()) {
+                    val cObj = tcArr.getJSONObject(j)
+                    val kindName = cObj.optString("kind", VisualClipKind.VIDEO.name)
+                    val kind = try { VisualClipKind.valueOf(kindName) } catch (_: Exception) { VisualClipKind.VIDEO }
+                    val trObj = cObj.optJSONObject("transform")
+                    val tr = if (trObj != null) {
+                        NleTransform(
+                            xPct = trObj.optDouble("xPct", 0.5).toFloat(),
+                            yPct = trObj.optDouble("yPct", 0.5).toFloat(),
+                            scaleX = trObj.optDouble("scaleX", 1.0).toFloat(),
+                            scaleY = trObj.optDouble("scaleY", 1.0).toFloat(),
+                            rotationDeg = trObj.optDouble("rotationDeg", 0.0).toFloat(),
+                            opacity = trObj.optDouble("opacity", 1.0).toFloat(),
+                            flipH = trObj.optBoolean("flipH", false),
+                            flipV = trObj.optBoolean("flipV", false)
+                        )
+                    } else {
+                        NleTransform()
+                    }
+                    val parsedKfs = mutableListOf<com.example.frameforge.model.NleTransformKeyframe>()
+                    val kfArr = cObj.optJSONArray("transformKeyframes")
+                    if (kfArr != null) {
+                        for (kIdx in 0 until kfArr.length()) {
+                            val kObj = kfArr.optJSONObject(kIdx) ?: continue
+                            val easeName = kObj.optString(
+                                "easing",
+                                com.example.frameforge.model.MotionEasingPreset.EASE_IN_OUT.name
+                            )
+                            val preset = try {
+                                com.example.frameforge.model.MotionEasingPreset.valueOf(easeName)
+                            } catch (_: Exception) {
+                                com.example.frameforge.model.MotionEasingPreset.EASE_IN_OUT
+                            }
+                            val ktObj = kObj.optJSONObject("transform")
+                            val kTr = if (ktObj != null) {
+                                NleTransform(
+                                    xPct = ktObj.optDouble("xPct", 0.5).toFloat(),
+                                    yPct = ktObj.optDouble("yPct", 0.5).toFloat(),
+                                    scaleX = ktObj.optDouble("scaleX", 1.0).toFloat(),
+                                    scaleY = ktObj.optDouble("scaleY", 1.0).toFloat(),
+                                    rotationDeg = ktObj.optDouble("rotationDeg", 0.0).toFloat(),
+                                    opacity = ktObj.optDouble("opacity", 1.0).toFloat(),
+                                    flipH = ktObj.optBoolean("flipH", false),
+                                    flipV = ktObj.optBoolean("flipV", false)
+                                )
+                            } else tr
+                            parsedKfs.add(
+                                com.example.frameforge.model.NleTransformKeyframe(
+                                    timeOffsetMs = kObj.optLong("timeOffsetMs", 0L).coerceAtLeast(0L),
+                                    transform = kTr,
+                                    easing = preset,
+                                    bezierX1 = kObj.optDouble("bx1", preset.cx1.toDouble()).toFloat(),
+                                    bezierY1 = kObj.optDouble("by1", preset.cy1.toDouble()).toFloat(),
+                                    bezierX2 = kObj.optDouble("bx2", preset.cx2.toDouble()).toFloat(),
+                                    bezierY2 = kObj.optDouble("by2", preset.cy2.toDouble()).toFloat()
+                                )
+                            )
+                        }
+                    }
+                    val groupedArr = cObj.optJSONArray("groupedTracks")
+                    val groupedTracks = if (groupedArr != null) deserializeVideoTracksArray(groupedArr) else emptyList()
+                    parsedClips.add(
+                        NleVisualClip(
+                            id = cObj.optString("id", java.util.UUID.randomUUID().toString()),
+                            kind = kind,
+                            title = cObj.optString("title", "Clip"),
+                            timelineStartMs = cObj.optLong("timelineStartMs", 0L),
+                            durationMs = cObj.optLong("durationMs", 2_000L),
+                            sourceStartMs = cObj.optLong("sourceStartMs", 0L),
+                            sourceDurationMs = cObj.optLong("sourceDurationMs", 0L),
+                            speed = cObj.optDouble("speed", 1.0).toFloat(),
+                            colorHex = cObj.optLong("colorHex", 0xFF6C7BFF),
+                            sourceUri = cObj.optString("sourceUri", "").ifEmpty { null },
+                            sourceProjectId = cObj.optString("sourceProjectId", "").ifEmpty { null },
+                            animated = cObj.optBoolean("animated", false),
+                            frameRate = cObj.optInt("frameRate", 24),
+                            transform = tr,
+                            keyframeTrackId = cObj.optString("keyframeTrackId", "").ifEmpty { null },
+                            transformKeyframes = parsedKfs.sortedBy { it.timeOffsetMs },
+                            inTransition = deserializeTransition(cObj.optJSONObject("inTransition")),
+                            groupedTracks = groupedTracks
+                        )
+                    )
+                }
+            }
+            videoTracks.add(
+                NleVideoTrack(
+                    id = tObj.optString("id", "track_v${i + 1}"),
+                    name = tObj.optString("name", "V${i + 1}"),
+                    zOrder = tObj.optInt("zOrder", i),
+                    isVisible = tObj.optBoolean("isVisible", true),
+                    isLocked = tObj.optBoolean("isLocked", false),
+                    blendMode = blend,
+                    opacity = tObj.optDouble("opacity", 1.0).toFloat(),
+                    clips = parsedClips
+                )
+            )
+        }
+        return videoTracks
     }
 }

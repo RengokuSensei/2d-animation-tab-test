@@ -12,9 +12,10 @@ import kotlin.math.roundToLong
  */
 object NleTimelineEngine {
 
-    const val MAX_VIDEO_TRACKS = 6
-    const val MAX_AUDIO_TRACKS = 6
+    const val MAX_VIDEO_TRACKS = 36
+    const val MAX_AUDIO_TRACKS = 16
     const val MIN_CLIP_DURATION_MS = 200L
+    const val CUT_BOUNDARY_TOLERANCE_MS = 40L
 
     fun ensureBaseTrack(project: AnimationProject): AnimationProject {
         val resolved = project.resolvedVideoTracks()
@@ -922,6 +923,303 @@ object NleTimelineEngine {
             totalFrames = neededFrames,
             audioTracks = tracks,
             updatedAt = System.currentTimeMillis()
+        )
+    }
+
+    // --- PHASE 5B: TOUCHING CUT TRANSITIONS & TRACK GROUP / MERGE ---
+
+    fun findTouchingCutPairs(track: NleVideoTrack): List<Pair<NleVisualClip, NleVisualClip>> {
+        val sorted = track.clips.sortedBy { it.timelineStartMs }
+        if (sorted.size < 2) return emptyList()
+        val pairs = mutableListOf<Pair<NleVisualClip, NleVisualClip>>()
+        for (i in 0 until sorted.lastIndex) {
+            val left = sorted[i]
+            val right = sorted[i + 1]
+            if (abs(right.timelineStartMs - left.timelineEndMs) <= CUT_BOUNDARY_TOLERANCE_MS) {
+                pairs += left to right
+            }
+        }
+        return pairs
+    }
+
+    fun findTouchingAudioCutPairs(track: NleAudioTrack): List<Pair<NleAudioClip, NleAudioClip>> {
+        val sorted = track.clips.sortedBy { it.timelineStartMs }
+        if (sorted.size < 2) return emptyList()
+        val pairs = mutableListOf<Pair<NleAudioClip, NleAudioClip>>()
+        for (i in 0 until sorted.lastIndex) {
+            val left = sorted[i]
+            val right = sorted[i + 1]
+            if (abs(right.timelineStartMs - left.timelineEndMs) <= CUT_BOUNDARY_TOLERANCE_MS) {
+                pairs += left to right
+            }
+        }
+        return pairs
+    }
+
+    fun setClipInTransition(
+        project: AnimationProject,
+        clipId: String,
+        transition: NleClipTransition?
+    ): AnimationProject {
+        val base = ensureBaseTrack(project)
+        val (track, clipB) = findClip(base, clipId) ?: return project
+        if (track.isLocked) return project
+        val sorted = track.clips.sortedBy { it.timelineStartMs }
+        val idx = sorted.indexOfFirst { it.id == clipB.id }
+        val clipA = if (idx > 0) sorted[idx - 1] else null
+        val sanitized = transition?.let { tr ->
+            val maxAllowed = minOf(
+                clipB.durationMs,
+                clipA?.durationMs ?: clipB.durationMs,
+                4_000L
+            ).coerceAtLeast(150L)
+            tr.copy(durationMs = tr.durationMs.coerceIn(150L, maxAllowed))
+        }
+        val updatedTracks = base.videoTracks.map { t ->
+            if (t.id == track.id) {
+                t.copy(clips = t.clips.map { c -> if (c.id == clipB.id) c.copy(inTransition = sanitized) else c })
+            } else t
+        }
+        return finalizeMutation(base, updatedTracks)
+    }
+
+    fun setAudioClipInTransition(
+        project: AnimationProject,
+        clipId: String,
+        transition: NleClipTransition?
+    ): AnimationProject {
+        val base = ensureAudioBaseTrack(project)
+        val (track, clipB) = findAudioClip(base, clipId) ?: return project
+        val sorted = track.clips.sortedBy { it.timelineStartMs }
+        val idx = sorted.indexOfFirst { it.id == clipB.id }
+        val clipA = if (idx > 0) sorted[idx - 1] else null
+        val sanitized = transition?.let { tr ->
+            val maxAllowed = minOf(
+                clipB.durationMs,
+                clipA?.durationMs ?: clipB.durationMs,
+                4_000L
+            ).coerceAtLeast(150L)
+            tr.copy(kind = NleTransitionKind.CONSTANT_POWER, durationMs = tr.durationMs.coerceIn(150L, maxAllowed))
+        }
+        val halfMs = (sanitized?.durationMs ?: 0L) / 2L
+        val updatedTracks = base.audioTracks.map { t ->
+            if (t.id != track.id) t else {
+                t.copy(
+                    clips = t.clips.map { c ->
+                        when (c.id) {
+                            clipB.id -> c.copy(
+                                inTransition = sanitized,
+                                fadeInMs = if (sanitized != null) halfMs.coerceAtMost(c.durationMs / 2L) else 0L
+                            )
+                            clipA?.id -> c.copy(
+                                fadeOutMs = if (sanitized != null) halfMs.coerceAtMost(c.durationMs / 2L) else 0L
+                            )
+                            else -> c
+                        }
+                    }
+                )
+            }
+        }
+        return finalizeAudioMutation(base, updatedTracks)
+    }
+
+    /**
+     * Flattens [trackId] down into the track directly below (`zOrder - 1`).
+     * - If clips across both tracks are staggered (non-overlapping), merges them losslessly onto the
+     *   lower track and removes [trackId].
+     * - If clips overlap in time, packs both tracks into a [VisualClipKind.GROUP] compound clip on the
+     *   lower track so zero clips are dropped or displaced.
+     */
+    fun mergeTrackDown(project: AnimationProject, trackId: String): AnimationProject {
+        val base = ensureBaseTrack(project)
+        val sorted = base.videoTracks.sortedBy { it.zOrder }
+        val idx = sorted.indexOfFirst { it.id == trackId }
+        if (idx <= 0) return project
+        val upper = sorted[idx]
+        val lower = sorted[idx - 1]
+        if (upper.isLocked || lower.isLocked) return project
+
+        if (upper.clips.isEmpty()) {
+            val remaining = sorted.filterNot { it.id == upper.id }
+                .mapIndexed { z, t -> t.copy(zOrder = z, name = "V${z + 1}") }
+            return finalizeMutation(base, remaining)
+        }
+
+        val combined = (lower.clips + upper.clips).sortedBy { it.timelineStartMs }
+        val hasOverlap = combined.zipWithNext().any { (a, b) -> b.timelineStartMs < a.timelineEndMs - 10L }
+
+        val mergedLowerClips = if (!hasOverlap) {
+            combined
+        } else {
+            val groupClip = buildGroupClipFromTracks(
+                tracks = listOf(lower, upper),
+                title = "Group (${lower.name}+${upper.name})"
+            ) ?: return project
+            listOf(groupClip)
+        }
+
+        val updated = sorted
+            .filterNot { it.id == upper.id }
+            .mapIndexed { z, t ->
+                val clips = if (t.id == lower.id) mergedLowerClips else t.clips
+                t.copy(zOrder = z, name = "V${z + 1}", clips = clips)
+            }
+        return finalizeMutation(base, updated)
+    }
+
+    /**
+     * Groups the requested [trackIds] (or all visible unlocked video tracks when empty) into a single
+     * [VisualClipKind.GROUP] compound clip, collapsing multi-track stacks into one clean track row.
+     */
+    fun groupTracksToSingleTrack(
+        project: AnimationProject,
+        trackIds: List<String> = emptyList()
+    ): AnimationProject {
+        val base = ensureBaseTrack(project)
+        val sorted = base.videoTracks.sortedBy { it.zOrder }
+        val targetSet = if (trackIds.isEmpty()) {
+            sorted.filter { it.isVisible && !it.isLocked && it.clips.isNotEmpty() }
+        } else {
+            sorted.filter { it.id in trackIds && !it.isLocked && it.clips.isNotEmpty() }
+        }
+        if (targetSet.size < 2) return project
+
+        val groupClip = buildGroupClipFromTracks(
+            tracks = targetSet,
+            title = "Group (${targetSet.size} tracks)"
+        ) ?: return project
+
+        val targetIds = targetSet.map { it.id }.toSet()
+        val untouched = sorted.filterNot { it.id in targetIds }
+        val baseTrack = NleVideoTrack(
+            id = targetSet.first().id,
+            name = "V1",
+            zOrder = 0,
+            clips = listOf(groupClip)
+        )
+        val reindexed = (listOf(baseTrack) + untouched)
+            .mapIndexed { z, t -> t.copy(zOrder = z, name = "V${z + 1}") }
+        return finalizeMutation(base, reindexed)
+    }
+
+    /**
+     * Expands a [VisualClipKind.GROUP] compound clip back into individual video tracks while
+     * preserving any timeline position delta applied to the group clip.
+     */
+    fun ungroupClip(project: AnimationProject, clipId: String): AnimationProject {
+        val base = ensureBaseTrack(project)
+        val (hostTrack, groupClip) = findClip(base, clipId) ?: return project
+        if (groupClip.kind != VisualClipKind.GROUP || groupClip.groupedTracks.isEmpty() || hostTrack.isLocked) {
+            return project
+        }
+
+        val sortedHostTracks = base.videoTracks.sortedBy { it.zOrder }
+        val offsetMs = groupClip.timelineStartMs.coerceAtLeast(0L)
+        val restoredTracks = groupClip.groupedTracks
+            .sortedBy { it.zOrder }
+            .map { inner ->
+                inner.copy(
+                    id = "track_${java.util.UUID.randomUUID().toString().take(8)}",
+                    clips = inner.clips.map { c ->
+                        c.copy(
+                            timelineStartMs = (c.timelineStartMs + offsetMs).coerceAtLeast(0L),
+                            transform = c.transform.copy(
+                                opacity = (c.transform.opacity * groupClip.transform.opacity).coerceIn(0f, 1f)
+                            )
+                        )
+                    }
+                )
+            }
+
+        val rebuilt = mutableListOf<NleVideoTrack>()
+        for (t in sortedHostTracks) {
+            if (t.id != hostTrack.id) {
+                rebuilt += t
+            } else {
+                val otherClips = t.clips.filterNot { it.id == groupClip.id }
+                if (otherClips.isNotEmpty()) {
+                    rebuilt += t.copy(clips = otherClips)
+                }
+                val remainingCap = (MAX_VIDEO_TRACKS - rebuilt.size).coerceAtLeast(1)
+                rebuilt.addAll(restoredTracks.take(remainingCap))
+            }
+        }
+        val capped = rebuilt.take(MAX_VIDEO_TRACKS)
+            .mapIndexed { z, t -> t.copy(zOrder = z, name = "V${z + 1}") }
+        return finalizeMutation(base, capped)
+    }
+
+    /**
+     * Expands any [VisualClipKind.GROUP] clips inside [tracks] into renderable virtual tracks
+     * (preserving z-order, group-local offsets, and opacity) for preview & export.
+     */
+    fun expandGroupedTracksForRendering(tracks: List<NleVideoTrack>): List<NleVideoTrack> {
+        if (tracks.none { t -> t.clips.any { it.kind == VisualClipKind.GROUP && it.groupedTracks.isNotEmpty() } }) {
+            return tracks
+        }
+        val flattened = mutableListOf<NleVideoTrack>()
+        var nextZ = 0
+        for (track in tracks.sortedBy { it.zOrder }) {
+            if (!track.isVisible) continue
+            val regularClips = track.clips.filter { it.kind != VisualClipKind.GROUP }
+            if (regularClips.isNotEmpty()) {
+                flattened += track.copy(zOrder = nextZ++, clips = regularClips)
+            }
+            for (groupClip in track.clips.filter { it.kind == VisualClipKind.GROUP }) {
+                val groupStart = groupClip.timelineStartMs
+                val groupEnd = groupClip.timelineEndMs
+                val groupAlpha = (track.opacity * groupClip.transform.opacity).coerceIn(0f, 1f)
+                groupClip.groupedTracks
+                    .filter { it.isVisible }
+                    .sortedBy { it.zOrder }
+                    .forEach { inner ->
+                        val shiftedClips = inner.clips.mapNotNull { c ->
+                            val absStart = groupStart + c.timelineStartMs
+                            val absEnd = minOf(groupEnd, absStart + c.durationMs)
+                            val clippedDur = absEnd - absStart
+                            if (clippedDur < 50L) null
+                            else c.copy(
+                                timelineStartMs = absStart,
+                                durationMs = clippedDur
+                            )
+                        }
+                        if (shiftedClips.isNotEmpty()) {
+                            flattened += inner.copy(
+                                id = "${groupClip.id}_${inner.id}",
+                                zOrder = nextZ++,
+                                opacity = (inner.opacity * groupAlpha).coerceIn(0f, 1f),
+                                clips = shiftedClips
+                            )
+                        }
+                    }
+            }
+        }
+        return flattened
+    }
+
+    private fun buildGroupClipFromTracks(
+        tracks: List<NleVideoTrack>,
+        title: String
+    ): NleVisualClip? {
+        val allClips = tracks.flatMap { it.clips }
+        if (allClips.isEmpty()) return null
+        val minStart = allClips.minOf { it.timelineStartMs }.coerceAtLeast(0L)
+        val maxEnd = allClips.maxOf { it.timelineEndMs }.coerceAtLeast(minStart + MIN_CLIP_DURATION_MS)
+        val normalizedInner = tracks.sortedBy { it.zOrder }.mapIndexed { idx, t ->
+            t.copy(
+                zOrder = idx,
+                clips = t.clips.map { c ->
+                    c.copy(timelineStartMs = (c.timelineStartMs - minStart).coerceAtLeast(0L))
+                }
+            )
+        }
+        return NleVisualClip(
+            kind = VisualClipKind.GROUP,
+            title = title,
+            timelineStartMs = minStart,
+            durationMs = maxEnd - minStart,
+            colorHex = 0xFF38BDF8,
+            groupedTracks = normalizedInner
         )
     }
 }
