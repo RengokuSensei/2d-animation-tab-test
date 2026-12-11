@@ -145,14 +145,19 @@ fun VideoEditorScreen(
     }
 
     // Sync MultiTrackPreviewController whenever tracks, audio tracks, position, or play state change
-    LaunchedEffect(resolvedTracks, resolvedAudioTracks, timelineMs, isPlaying) {
-        previewController.syncTimeline(
-            context = context,
-            tracks = resolvedTracks,
-            timelineMs = timelineMs,
-            isPlaying = isPlaying,
-            audioTracks = resolvedAudioTracks
-        )
+    LaunchedEffect(resolvedTracks, resolvedAudioTracks, timelineMs, isPlaying, exportState.isExporting) {
+        if (exportState.isExporting) {
+            isPlaying = false
+            previewController.flushDecodersForExport()
+        } else {
+            previewController.syncTimeline(
+                context = context,
+                tracks = resolvedTracks,
+                timelineMs = timelineMs,
+                isPlaying = isPlaying,
+                audioTracks = resolvedAudioTracks
+            )
+        }
     }
 
     // Master clock tick loop while playing
@@ -582,6 +587,7 @@ fun VideoEditorScreen(
                     onOpenSettings = { isSettingsOpen = true },
                     onOpenExport = {
                         isPlaying = false
+                        previewController.flushDecodersForExport()
                         viewModel.saveCurrentProject()
                         viewModel.exportMp4 { file ->
                             if (file != null && file.exists()) {

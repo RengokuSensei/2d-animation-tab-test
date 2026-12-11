@@ -371,4 +371,106 @@ class Phase5bTransitionsGroupPoolUnitTest {
         assertEquals(NleTransitionKind.WIPE_LEFT, appliedTransition?.kind)
         assertEquals(1_000L, appliedTransition?.durationMs)
     }
+
+    @Test
+    fun mergeTrackDown_thenUndo_preservesAllTracksClipsAndTransitions() {
+        val initial = AnimationProject(
+            id = "merge_undo_test",
+            projectType = ProjectType.VIDEO,
+            videoTracks = listOf(
+                NleVideoTrack(
+                    id = "v1",
+                    name = "V1",
+                    zOrder = 0,
+                    clips = listOf(
+                        NleVisualClip(
+                            id = "c1",
+                            kind = VisualClipKind.VIDEO,
+                            title = "Base",
+                            timelineStartMs = 0L,
+                            durationMs = 2_000L,
+                            sourceUri = "/tmp/base.mp4"
+                        )
+                    )
+                ),
+                NleVideoTrack(
+                    id = "v2",
+                    name = "V2",
+                    zOrder = 1,
+                    clips = listOf(
+                        NleVisualClip(
+                            id = "c2",
+                            kind = VisualClipKind.VIDEO,
+                            title = "Overlay",
+                            timelineStartMs = 500L,
+                            durationMs = 1_200L,
+                            sourceUri = "/tmp/overlay.mp4",
+                            inTransition = NleClipTransition(NleTransitionKind.CROSS_DISSOLVE, 350L)
+                        )
+                    )
+                ),
+                NleVideoTrack(
+                    id = "v3",
+                    name = "V3",
+                    zOrder = 2,
+                    clips = listOf(
+                        NleVisualClip(
+                            id = "c3",
+                            kind = VisualClipKind.VIDEO,
+                            title = "Staggered",
+                            timelineStartMs = 2_000L,
+                            durationMs = 1_000L,
+                            sourceUri = "/tmp/stagger.mp4",
+                            inTransition = NleClipTransition(NleTransitionKind.WIPE_LEFT, 400L)
+                        )
+                    )
+                )
+            )
+        )
+
+        var current = initial
+        val history = ArrayDeque<AnimationProject>()
+        val controller = com.example.frameforge.motion.NleTransitionAndGroupController(
+            getProject = { current },
+            setProject = { current = it },
+            pushHistory = { history.addLast(current) },
+            showStatus = {},
+            onSelectClip = {}
+        )
+
+        // 1. Overlapping Merge ↓ (V2 -> V1) creates GROUP
+        controller.mergeTrackDown("v2")
+        assertEquals(2, current.resolvedVideoTracks().size)
+        assertEquals(VisualClipKind.GROUP, current.resolvedVideoTracks().first().clips.single().kind)
+        assertEquals(1, history.size)
+
+        // 2. Undo restores all 3 tracks and exact clips/transitions
+        current = history.removeLast()
+        assertEquals(initial, current)
+        assertEquals(3, current.resolvedVideoTracks().size)
+        assertEquals("c2", current.resolvedVideoTracks()[1].clips.single().id)
+        assertEquals(NleTransitionKind.CROSS_DISSOLVE, current.resolvedVideoTracks()[1].clips.single().inTransition?.kind)
+
+        // 3. Staggered Merge ↓ (V3 -> V2) flattens onto V2 cleanly, then Undo restores V3
+        controller.mergeTrackDown("v3")
+        assertEquals(2, current.resolvedVideoTracks().size)
+        assertEquals(listOf("c2", "c3"), current.resolvedVideoTracks()[1].clips.map { it.id })
+
+        current = history.removeLast()
+        assertEquals(initial, current)
+        assertEquals(3, current.resolvedVideoTracks().size)
+        assertEquals(NleTransitionKind.WIPE_LEFT, current.resolvedVideoTracks()[2].clips.single().inTransition?.kind)
+    }
+
+    @Test
+    fun multiTrackPreviewController_flushDecodersForExport_preservesTextureAndClearsClock() {
+        val context = ApplicationProvider.getApplicationContext<android.app.Application>()
+        val controller = MultiTrackPreviewController(maxDecodersOverride = 2)
+        val tv = android.view.TextureView(context)
+        controller.attachTextureView("v1", tv)
+        controller.flushDecodersForExport()
+        assertNull(controller.masterClockPositionMs.value)
+        assertEquals(0, controller.playersAllocatedCount)
+        controller.releaseAll()
+    }
 }

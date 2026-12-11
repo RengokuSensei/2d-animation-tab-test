@@ -672,6 +672,41 @@ class MultiTrackPreviewController(
         slot.pooledPlayer = null
     }
 
+    /**
+     * Releases all live and pooled video/audio ExoPlayer decoders during offline export so
+     * Media3 Transformer never contends with preview decoders for hardware codec instances,
+     * while preserving attached [TextureView] references so preview resumes after export.
+     */
+    fun flushDecodersForExport() {
+        scrubScheduler.cancelAll()
+        AudioMeters.setPlaying(false)
+        slots.values.forEach { slot ->
+            val pooled = slot.pooledPlayer
+            if (pooled != null) {
+                captureSlotBitmap(slot)
+                slot.textureRef?.get()?.let { tv -> pooled.player.clearVideoTextureView(tv) }
+                pooled.player.playWhenReady = false
+                pooled.player.pause()
+                pooled.player.stop()
+                pooled.player.clearMediaItems()
+                pooled.ownerSlot = null
+                pooled.player.release()
+                slot.pooledPlayer = null
+            }
+            slot.loadedUri = null
+            slot.loadedClipId = null
+            slot.lastSeekMs = -1L
+            slot.renderedFirstFrame = false
+            slot.isFrozenError = false
+        }
+        while (playerPool.isNotEmpty()) {
+            playerPool.removeFirst().player.release()
+        }
+        audioSlots.keys.toList().forEach { releaseAudioSlotPlayer(it) }
+        AudioMeters.clear()
+        _masterClockPositionMs.value = null
+    }
+
     fun releaseAll() {
         scrubScheduler.cancelAll()
         slots.keys.toList().forEach { releaseSlotPlayer(it) }

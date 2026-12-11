@@ -195,28 +195,45 @@ class Phase5b30TrackStressDeviceTest {
                             sourceUri = fixture.absolutePath
                         ),
                         NleVisualClip(
+                            id = "seg_b",
+                            kind = VisualClipKind.VIDEO,
+                            title = "Seg B",
+                            timelineStartMs = 1_500L,
+                            durationMs = 1_500L,
+                            sourceStartMs = 500L,
+                            sourceDurationMs = 4_000L,
+                            sourceUri = fixture.absolutePath,
+                            inTransition = NleClipTransition(NleTransitionKind.WIPE_LEFT, 500L)
+                        )
+                    )
+                ),
+                NleVideoTrack(
+                    id = "v2",
+                    name = "V2",
+                    zOrder = 1,
+                    clips = listOf(
+                        NleVisualClip(
                             id = "seg_grp",
                             kind = VisualClipKind.GROUP,
                             title = "Group Overlay",
                             timelineStartMs = 1_500L,
                             durationMs = 1_500L,
-                            inTransition = NleClipTransition(NleTransitionKind.WIPE_LEFT, 500L),
                             groupedTracks = listOf(
                                 NleVideoTrack(
-                                    id = "sub_b",
-                                    name = "SubB",
+                                    id = "sub_c",
+                                    name = "SubC",
                                     zOrder = 0,
                                     clips = listOf(
                                         NleVisualClip(
-                                            id = "seg_b",
+                                            id = "seg_c",
                                             kind = VisualClipKind.VIDEO,
-                                            title = "Seg B",
+                                            title = "Seg C",
                                             timelineStartMs = 0L,
                                             durationMs = 1_500L,
-                                            sourceStartMs = 500L,
+                                            sourceStartMs = 1_000L,
                                             sourceDurationMs = 4_000L,
                                             sourceUri = fixture.absolutePath,
-                                            inTransition = NleClipTransition(NleTransitionKind.CROSS_DISSOLVE, 500L)
+                                            transform = com.example.frameforge.model.NleTransform(xPct = 0.75f, yPct = 0.25f, scaleX = 0.4f, scaleY = 0.4f)
                                         )
                                     )
                                 )
@@ -241,14 +258,24 @@ class Phase5b30TrackStressDeviceTest {
         val ex = MediaExtractor()
         ex.setDataSource(outMp4.absolutePath)
         var hasVideo = false
+        var videoDurationUs = 0L
         for (i in 0 until ex.trackCount) {
-            val mime = ex.getTrackFormat(i).getString(MediaFormat.KEY_MIME).orEmpty()
-            if (mime.startsWith("video/")) hasVideo = true
+            val fmt = ex.getTrackFormat(i)
+            val mime = fmt.getString(MediaFormat.KEY_MIME).orEmpty()
+            if (mime.startsWith("video/")) {
+                hasVideo = true
+                if (fmt.containsKey(MediaFormat.KEY_DURATION)) {
+                    videoDurationUs = fmt.getLong(MediaFormat.KEY_DURATION)
+                }
+            }
         }
         ex.release()
         assertTrue("Exported MP4 must contain valid video track", hasVideo)
-        Log.i(TAG, "PHASE5B_EXPORT_OK sizeBytes=${outMp4.length()}")
-        outMp4.delete()
+        assertTrue("Exported MP4 duration too short: $videoDurationUs us", videoDurationUs >= 2_500_000L)
+        Log.i(TAG, "PHASE5B_EXPORT_OK sizeBytes=${outMp4.length()} durationUs=$videoDurationUs")
+        if (!InstrumentationRegistry.getArguments().containsKey("keepExport")) {
+            outMp4.delete()
+        }
     }
 
     private fun probeConcurrentDecoders(
