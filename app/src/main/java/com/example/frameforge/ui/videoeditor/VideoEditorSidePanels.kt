@@ -3,11 +3,14 @@ package com.example.frameforge.ui.videoeditor
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -94,120 +97,147 @@ fun VideoEditorTopBar(
     onOpenSettings: () -> Unit,
     onOpenExport: () -> Unit
 ) {
-    Row(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
             .height(52.dp)
             .background(StudioTheme.SidebarSurface)
-            .padding(horizontal = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        // Left: Home + Project Badge
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            IconButton(onClick = onNavigateHome, modifier = Modifier.size(38.dp)) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "Back to Home",
-                    tint = StudioTheme.TextPrimary
-                )
-            }
-            Column(modifier = Modifier.widthIn(max = 180.dp)) {
-                Text(
-                    text = project.name,
-                    color = StudioTheme.TextPrimary,
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = "${project.canvasWidth}×${project.canvasHeight} · ${project.fps} fps",
-                    color = StudioTheme.TextSecondary,
-                    fontSize = 10.sp,
-                    fontFamily = FontFamily.Monospace
-                )
-            }
-        }
+        val isCompact = maxWidth < 680.dp
+        val isUltraNarrow = maxWidth < 500.dp
 
-        // Center: Mode Switcher (wired Edit / Inspector)
         Row(
             modifier = Modifier
-                .clip(RoundedCornerShape(10.dp))
-                .background(StudioTheme.PanelSurface)
-                .border(1.dp, StudioTheme.Hairline, RoundedCornerShape(10.dp))
-                .padding(3.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                .fillMaxWidth()
+                .height(52.dp)
+                .padding(horizontal = if (isCompact) 6.dp else 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            VideoHeaderMode.entries.forEach { mode ->
-                val selected = headerMode == mode
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(7.dp))
-                        .background(if (selected) StudioTheme.PanelElevated else Color.Transparent)
-                        .clickable { onChangeMode(mode) }
-                        .padding(horizontal = 14.dp, vertical = 5.dp)
-                ) {
+            // Left: Home + Project Badge
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(if (isCompact) 4.dp else 10.dp),
+                modifier = Modifier.weight(1f, fill = false)
+            ) {
+                IconButton(onClick = onNavigateHome, modifier = Modifier.size(if (isCompact) 34.dp else 38.dp)) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Back to Home",
+                        tint = StudioTheme.TextPrimary,
+                        modifier = Modifier.size(if (isCompact) 19.dp else 22.dp)
+                    )
+                }
+                Column(modifier = Modifier.widthIn(max = if (isUltraNarrow) 96.dp else if (isCompact) 136.dp else 180.dp)) {
                     Text(
-                        text = mode.label,
-                        color = if (selected) StudioTheme.TextPrimary else StudioTheme.TextSecondary,
-                        fontSize = 11.5.sp,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                        text = project.name,
+                        color = StudioTheme.TextPrimary,
+                        fontSize = if (isCompact) 12.sp else 13.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "${project.canvasWidth}×${project.canvasHeight} · ${project.fps}fps",
+                        color = StudioTheme.TextSecondary,
+                        fontSize = if (isCompact) 9.sp else 10.sp,
+                        fontFamily = FontFamily.Monospace,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
-        }
 
-        // Right: Undo/Redo, Save, Diagnostics, Coral Export
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            IconButton(onClick = onUndo, enabled = canUndo, modifier = Modifier.size(36.dp)) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.Undo,
-                    contentDescription = "Undo",
-                    tint = if (canUndo) StudioTheme.TextPrimary else StudioTheme.TextMuted,
-                    modifier = Modifier.size(18.dp)
-                )
-            }
-            IconButton(onClick = onRedo, enabled = canRedo, modifier = Modifier.size(36.dp)) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.Redo,
-                    contentDescription = "Redo",
-                    tint = if (canRedo) StudioTheme.TextPrimary else StudioTheme.TextMuted,
-                    modifier = Modifier.size(18.dp)
-                )
-            }
-            IconButton(onClick = onSave, modifier = Modifier.size(36.dp)) {
-                Icon(
-                    imageVector = Icons.Default.Save,
-                    contentDescription = "Save Project",
-                    tint = StudioTheme.AudioEmerald,
-                    modifier = Modifier.size(18.dp)
-                )
-            }
-            IconButton(onClick = onOpenSettings, modifier = Modifier.size(36.dp)) {
-                Icon(
-                    imageVector = Icons.Default.Settings,
-                    contentDescription = "Diagnostics",
-                    tint = StudioTheme.TextSecondary,
-                    modifier = Modifier.size(18.dp)
-                )
-            }
-            Spacer(modifier = Modifier.width(4.dp))
-            Button(
-                onClick = onOpenExport,
-                colors = ButtonDefaults.buttonColors(containerColor = StudioTheme.CoralAccent),
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier.height(36.dp)
+            // Center: Mode Switcher (wired Edit / Inspector)
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(StudioTheme.PanelSurface)
+                    .border(1.dp, StudioTheme.Hairline, RoundedCornerShape(10.dp))
+                    .padding(2.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                Icon(Icons.Default.FileUpload, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Export", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                VideoHeaderMode.entries.forEach { mode ->
+                    val selected = headerMode == mode
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(7.dp))
+                            .background(if (selected) StudioTheme.PanelElevated else Color.Transparent)
+                            .clickable { onChangeMode(mode) }
+                            .padding(horizontal = if (isCompact) 9.dp else 14.dp, vertical = 5.dp)
+                    ) {
+                        Text(
+                            text = mode.label,
+                            color = if (selected) StudioTheme.TextPrimary else StudioTheme.TextSecondary,
+                            fontSize = if (isCompact) 10.5.sp else 11.5.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                        )
+                    }
+                }
+            }
+
+            // Right: Undo/Redo, Save, Studio Settings, Coral Export
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(if (isCompact) 1.dp else 4.dp)
+            ) {
+                val iconBtnSize = if (isCompact) 32.dp else 36.dp
+                val iconSize = if (isCompact) 16.dp else 18.dp
+                IconButton(onClick = onUndo, enabled = canUndo, modifier = Modifier.size(iconBtnSize)) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.Undo,
+                        contentDescription = "Undo",
+                        tint = if (canUndo) StudioTheme.TextPrimary else StudioTheme.TextMuted,
+                        modifier = Modifier.size(iconSize)
+                    )
+                }
+                IconButton(onClick = onRedo, enabled = canRedo, modifier = Modifier.size(iconBtnSize)) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.Redo,
+                        contentDescription = "Redo",
+                        tint = if (canRedo) StudioTheme.TextPrimary else StudioTheme.TextMuted,
+                        modifier = Modifier.size(iconSize)
+                    )
+                }
+                if (!isUltraNarrow) {
+                    IconButton(onClick = onSave, modifier = Modifier.size(iconBtnSize)) {
+                        Icon(
+                            imageVector = Icons.Default.Save,
+                            contentDescription = "Save Project",
+                            tint = StudioTheme.AudioEmerald,
+                            modifier = Modifier.size(iconSize)
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = onOpenSettings,
+                    modifier = Modifier
+                        .size(iconBtnSize)
+                        .testTag("video_settings_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Settings,
+                        contentDescription = "Studio Settings",
+                        tint = StudioTheme.TextSecondary,
+                        modifier = Modifier.size(iconSize)
+                    )
+                }
+                Spacer(modifier = Modifier.width(if (isCompact) 2.dp else 4.dp))
+                Button(
+                    onClick = onOpenExport,
+                    colors = ButtonDefaults.buttonColors(containerColor = StudioTheme.CoralAccent),
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = if (isCompact) 10.dp else 14.dp, vertical = 0.dp),
+                    modifier = Modifier
+                        .height(if (isCompact) 32.dp else 36.dp)
+                        .testTag("video_export_btn")
+                ) {
+                    Icon(Icons.Default.FileUpload, contentDescription = null, modifier = Modifier.size(15.dp))
+                    if (!isUltraNarrow) {
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Export", fontSize = if (isCompact) 11.sp else 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
             }
         }
     }
@@ -314,8 +344,46 @@ private fun LeftRailToolButton(
     }
 }
 
+internal data class VideoDrawerCallbacks(
+    val onSelectTab: (VideoDrawerTab) -> Unit = {},
+    val onCloseDrawer: () -> Unit,
+    val onImportVideo: () -> Unit,
+    val onImportAudio: () -> Unit,
+    val onToggleVoiceoverRecording: () -> Unit,
+    val onImportDrawingStickerProject: (String) -> Unit,
+    val onImportImageSticker: () -> Unit,
+    val onSelectAndJumpToClip: (NleVisualClip) -> Unit,
+    val onSelectAndJumpToAudioClip: (NleAudioClip) -> Unit,
+    val onAddAudioTrack: () -> Unit,
+    val onToggleAudioMute: (String) -> Unit,
+    val onToggleAudioSolo: (String) -> Unit,
+    val onSetAudioTrackVolume: (String, Float) -> Unit,
+    val onSetAudioTrackPan: (String, Float) -> Unit,
+    val onDeleteEmptyAudioTrack: (String) -> Unit,
+    val onSplitClip: (String) -> Unit,
+    val onDuplicateClip: (String) -> Unit = {},
+    val onSetClipSpeed: (String, Float) -> Unit,
+    val onDeleteClip: (String) -> Unit,
+    val onRippleDeleteClip: (String) -> Unit = {},
+    val onMoveClipToTrack: (String, String) -> Unit = { _, _ -> },
+    val onBeginTransformEdit: () -> Unit,
+    val onUpdateClipTransform: (String, NleTransform) -> Unit,
+    val onSetTrackOpacity: (String, Float) -> Unit,
+    val onBeginAudioEdit: () -> Unit,
+    val onUpdateAudioClipParams: (String, Float?, Long?, Long?, Float?) -> Unit,
+    val onSplitAudioClip: (String) -> Unit,
+    val onDuplicateAudioClip: (String) -> Unit = {},
+    val onDeleteAudioClip: (String) -> Unit,
+    val onRippleDeleteAudioClip: (String) -> Unit = {},
+    val onMoveAudioClipToTrack: (String, String) -> Unit = { _, _ -> },
+    val onJumpToTimelineMs: (Long) -> Unit = {},
+    val onToggleKeyframeAtPlayhead: (String) -> Unit = {},
+    val onClearAllKeyframes: (String) -> Unit = {},
+    val onUpdateSegmentCurve: (String, Long, MotionEasingPreset, Float, Float, Float, Float) -> Unit = { _, _, _, _, _, _, _ -> }
+)
+
 @Composable
-fun VideoEditorRightSide(
+internal fun VideoEditorRightSide(
     activeTab: VideoDrawerTab?,
     project: AnimationProject,
     timelineMs: Long = 0L,
@@ -327,157 +395,29 @@ fun VideoEditorRightSide(
     micLevel: Float,
     micElapsedMs: Long,
     drawProjects: List<SavedProjectSummary>,
-    onSelectTab: (VideoDrawerTab) -> Unit,
-    onCloseDrawer: () -> Unit,
-    onImportVideo: () -> Unit,
-    onImportAudio: () -> Unit,
-    onToggleVoiceoverRecording: () -> Unit,
-    onImportDrawingStickerProject: (String) -> Unit,
-    onImportImageSticker: () -> Unit,
-    onSelectAndJumpToClip: (NleVisualClip) -> Unit,
-    onSelectAndJumpToAudioClip: (NleAudioClip) -> Unit,
-    onAddAudioTrack: () -> Unit,
-    onToggleAudioMute: (String) -> Unit,
-    onToggleAudioSolo: (String) -> Unit,
-    onSetAudioTrackVolume: (String, Float) -> Unit,
-    onSetAudioTrackPan: (String, Float) -> Unit,
-    onDeleteEmptyAudioTrack: (String) -> Unit,
-    onSplitClip: (String) -> Unit,
-    onDuplicateClip: (String) -> Unit = {},
-    onSetClipSpeed: (String, Float) -> Unit,
-    onDeleteClip: (String) -> Unit,
-    onRippleDeleteClip: (String) -> Unit = {},
-    onMoveClipToTrack: (String, String) -> Unit = { _, _ -> },
-    onBeginTransformEdit: () -> Unit,
-    onUpdateClipTransform: (String, NleTransform) -> Unit,
-    onSetTrackOpacity: (String, Float) -> Unit,
-    onBeginAudioEdit: () -> Unit,
-    onUpdateAudioClipParams: (String, Float?, Long?, Long?, Float?) -> Unit,
-    onSplitAudioClip: (String) -> Unit,
-    onDuplicateAudioClip: (String) -> Unit = {},
-    onDeleteAudioClip: (String) -> Unit,
-    onRippleDeleteAudioClip: (String) -> Unit = {},
-    onMoveAudioClipToTrack: (String, String) -> Unit = { _, _ -> },
-    onJumpToTimelineMs: (Long) -> Unit = {},
-    onToggleKeyframeAtPlayhead: (String) -> Unit = {},
-    onClearAllKeyframes: (String) -> Unit = {},
-    onUpdateSegmentCurve: (String, Long, MotionEasingPreset, Float, Float, Float, Float) -> Unit = { _, _, _, _, _, _, _ -> },
+    callbacks: VideoDrawerCallbacks,
     renderDrawer: Boolean = true,
     renderRail: Boolean = true
 ) {
     Row(modifier = Modifier.fillMaxHeight()) {
         if (renderDrawer && activeTab != null) {
-            Column(
+            VideoDrawerHeaderAndBody(
+                activeTab = activeTab,
+                project = project,
+                timelineMs = timelineMs,
+                selectedTrack = selectedTrack,
+                selectedClip = selectedClip,
+                selectedAudioTrack = selectedAudioTrack,
+                selectedAudioClip = selectedAudioClip,
+                isRecordingVoiceover = isRecordingVoiceover,
+                micLevel = micLevel,
+                micElapsedMs = micElapsedMs,
+                drawProjects = drawProjects,
+                callbacks = callbacks,
                 modifier = Modifier
                     .width(276.dp)
                     .fillMaxHeight()
-                    .background(StudioTheme.PanelSurface)
-                    .border(1.dp, StudioTheme.Hairline)
-            ) {
-                // Drawer header
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(40.dp)
-                        .padding(horizontal = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = when (activeTab) {
-                            VideoDrawerTab.MEDIA -> "Media & Clips"
-                            VideoDrawerTab.AUDIO -> "Audio & Voiceover"
-                            VideoDrawerTab.STICKER -> "Drawing Stickers"
-                            VideoDrawerTab.INSPECT -> "Transform & Inspector"
-                        },
-                        color = StudioTheme.TextPrimary,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    IconButton(onClick = onCloseDrawer, modifier = Modifier.size(28.dp)) {
-                        Icon(Icons.Default.Close, contentDescription = "Close Drawer", tint = StudioTheme.TextSecondary, modifier = Modifier.size(16.dp))
-                    }
-                }
-                StudioHairlineHorizontal()
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                        .verticalScroll(rememberScrollState())
-                        .padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    when (activeTab) {
-                        VideoDrawerTab.MEDIA -> MediaDrawerContent(
-                            project = project,
-                            selectedClipId = selectedClip?.id,
-                            onImportVideo = onImportVideo,
-                            onSelectAndJump = onSelectAndJumpToClip,
-                            onSplitClip = onSplitClip,
-                            onDuplicateClip = onDuplicateClip,
-                            onDeleteClip = onDeleteClip,
-                            onRippleDeleteClip = onRippleDeleteClip
-                        )
-                        VideoDrawerTab.AUDIO -> AudioDrawerContent(
-                            project = project,
-                            selectedAudioTrack = selectedAudioTrack,
-                            selectedAudioClip = selectedAudioClip,
-                            isRecordingVoiceover = isRecordingVoiceover,
-                            micLevel = micLevel,
-                            micElapsedMs = micElapsedMs,
-                            onImportAudio = onImportAudio,
-                            onToggleVoiceoverRecording = onToggleVoiceoverRecording,
-                            onSelectAndJump = onSelectAndJumpToAudioClip,
-                            onAddAudioTrack = onAddAudioTrack,
-                            onToggleMute = onToggleAudioMute,
-                            onToggleSolo = onToggleAudioSolo,
-                            onSetTrackVolume = onSetAudioTrackVolume,
-                            onSetTrackPan = onSetAudioTrackPan,
-                            onDeleteEmptyTrack = onDeleteEmptyAudioTrack,
-                            onBeginAudioEdit = onBeginAudioEdit,
-                            onUpdateAudioClipParams = onUpdateAudioClipParams,
-                            onSplitAudioClip = onSplitAudioClip,
-                            onDuplicateAudioClip = onDuplicateAudioClip,
-                            onDeleteAudioClip = onDeleteAudioClip,
-                            onRippleDeleteAudioClip = onRippleDeleteAudioClip,
-                            onMoveAudioClipToTrack = onMoveAudioClipToTrack
-                        )
-                        VideoDrawerTab.STICKER -> StickerDrawerContent(
-                            drawProjects = drawProjects,
-                            onImportDrawingProject = onImportDrawingStickerProject,
-                            onImportImageSticker = onImportImageSticker
-                        )
-                        VideoDrawerTab.INSPECT -> InspectorDrawerContent(
-                            project = project,
-                            timelineMs = timelineMs,
-                            selectedTrack = selectedTrack,
-                            selectedClip = selectedClip,
-                            selectedAudioTrack = selectedAudioTrack,
-                            selectedAudioClip = selectedAudioClip,
-                            onSetClipSpeed = onSetClipSpeed,
-                            onBeginTransform = onBeginTransformEdit,
-                            onUpdateTransform = onUpdateClipTransform,
-                            onSetTrackOpacity = onSetTrackOpacity,
-                            onDuplicateClip = onDuplicateClip,
-                            onDeleteClip = onDeleteClip,
-                            onRippleDeleteClip = onRippleDeleteClip,
-                            onMoveClipToTrack = onMoveClipToTrack,
-                            onBeginAudioEdit = onBeginAudioEdit,
-                            onUpdateAudioClipParams = onUpdateAudioClipParams,
-                            onSplitAudioClip = onSplitAudioClip,
-                            onDuplicateAudioClip = onDuplicateAudioClip,
-                            onDeleteAudioClip = onDeleteAudioClip,
-                            onRippleDeleteAudioClip = onRippleDeleteAudioClip,
-                            onMoveAudioClipToTrack = onMoveAudioClipToTrack,
-                            onJumpToTimelineMs = onJumpToTimelineMs,
-                            onToggleKeyframeAtPlayhead = onToggleKeyframeAtPlayhead,
-                            onClearAllKeyframes = onClearAllKeyframes,
-                            onUpdateSegmentCurve = onUpdateSegmentCurve
-                        )
-                    }
-                }
-            }
+            )
         }
 
         // Far-right Vertical Rail
@@ -503,7 +443,7 @@ fun VideoEditorRightSide(
                                 if (isSelected) StudioTheme.VideoIndigo else StudioTheme.Hairline,
                                 RoundedCornerShape(10.dp)
                             )
-                            .clickable { onSelectTab(tab) },
+                            .clickable { callbacks.onSelectTab(tab) },
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center
                     ) {
@@ -521,6 +461,133 @@ fun VideoEditorRightSide(
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun VideoDrawerHeaderAndBody(
+    activeTab: VideoDrawerTab,
+    project: AnimationProject,
+    timelineMs: Long = 0L,
+    selectedTrack: NleVideoTrack?,
+    selectedClip: NleVisualClip?,
+    selectedAudioTrack: NleAudioTrack?,
+    selectedAudioClip: NleAudioClip?,
+    isRecordingVoiceover: Boolean,
+    micLevel: Float,
+    micElapsedMs: Long,
+    drawProjects: List<SavedProjectSummary>,
+    callbacks: VideoDrawerCallbacks,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .background(StudioTheme.PanelSurface)
+            .border(1.dp, StudioTheme.Hairline)
+    ) {
+        // Drawer header
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(40.dp)
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = when (activeTab) {
+                    VideoDrawerTab.MEDIA -> "Media & Clips"
+                    VideoDrawerTab.AUDIO -> "Audio & Voiceover"
+                    VideoDrawerTab.STICKER -> "Drawing Stickers"
+                    VideoDrawerTab.INSPECT -> "Transform & Inspector"
+                },
+                color = StudioTheme.TextPrimary,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold
+            )
+            IconButton(onClick = callbacks.onCloseDrawer, modifier = Modifier.size(28.dp)) {
+                Icon(Icons.Default.Close, contentDescription = "Close Drawer", tint = StudioTheme.TextSecondary, modifier = Modifier.size(16.dp))
+            }
+        }
+        StudioHairlineHorizontal()
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            when (activeTab) {
+                VideoDrawerTab.MEDIA -> MediaDrawerContent(
+                    project = project,
+                    selectedClipId = selectedClip?.id,
+                    onImportVideo = callbacks.onImportVideo,
+                    onSelectAndJump = callbacks.onSelectAndJumpToClip,
+                    onSplitClip = callbacks.onSplitClip,
+                    onDuplicateClip = callbacks.onDuplicateClip,
+                    onDeleteClip = callbacks.onDeleteClip,
+                    onRippleDeleteClip = callbacks.onRippleDeleteClip
+                )
+                VideoDrawerTab.AUDIO -> AudioDrawerContent(
+                    project = project,
+                    selectedAudioTrack = selectedAudioTrack,
+                    selectedAudioClip = selectedAudioClip,
+                    isRecordingVoiceover = isRecordingVoiceover,
+                    micLevel = micLevel,
+                    micElapsedMs = micElapsedMs,
+                    onImportAudio = callbacks.onImportAudio,
+                    onToggleVoiceoverRecording = callbacks.onToggleVoiceoverRecording,
+                    onSelectAndJump = callbacks.onSelectAndJumpToAudioClip,
+                    onAddAudioTrack = callbacks.onAddAudioTrack,
+                    onToggleMute = callbacks.onToggleAudioMute,
+                    onToggleSolo = callbacks.onToggleAudioSolo,
+                    onSetTrackVolume = callbacks.onSetAudioTrackVolume,
+                    onSetTrackPan = callbacks.onSetAudioTrackPan,
+                    onDeleteEmptyTrack = callbacks.onDeleteEmptyAudioTrack,
+                    onBeginAudioEdit = callbacks.onBeginAudioEdit,
+                    onUpdateAudioClipParams = callbacks.onUpdateAudioClipParams,
+                    onSplitAudioClip = callbacks.onSplitAudioClip,
+                    onDuplicateAudioClip = callbacks.onDuplicateAudioClip,
+                    onDeleteAudioClip = callbacks.onDeleteAudioClip,
+                    onRippleDeleteAudioClip = callbacks.onRippleDeleteAudioClip,
+                    onMoveAudioClipToTrack = callbacks.onMoveAudioClipToTrack
+                )
+                VideoDrawerTab.STICKER -> StickerDrawerContent(
+                    drawProjects = drawProjects,
+                    onImportDrawingProject = callbacks.onImportDrawingStickerProject,
+                    onImportImageSticker = callbacks.onImportImageSticker
+                )
+                VideoDrawerTab.INSPECT -> InspectorDrawerContent(
+                    project = project,
+                    timelineMs = timelineMs,
+                    selectedTrack = selectedTrack,
+                    selectedClip = selectedClip,
+                    selectedAudioTrack = selectedAudioTrack,
+                    selectedAudioClip = selectedAudioClip,
+                    onSetClipSpeed = callbacks.onSetClipSpeed,
+                    onBeginTransform = callbacks.onBeginTransformEdit,
+                    onUpdateTransform = callbacks.onUpdateClipTransform,
+                    onSetTrackOpacity = callbacks.onSetTrackOpacity,
+                    onDuplicateClip = callbacks.onDuplicateClip,
+                    onDeleteClip = callbacks.onDeleteClip,
+                    onRippleDeleteClip = callbacks.onRippleDeleteClip,
+                    onMoveClipToTrack = callbacks.onMoveClipToTrack,
+                    onBeginAudioEdit = callbacks.onBeginAudioEdit,
+                    onUpdateAudioClipParams = callbacks.onUpdateAudioClipParams,
+                    onSplitAudioClip = callbacks.onSplitAudioClip,
+                    onDuplicateAudioClip = callbacks.onDuplicateAudioClip,
+                    onDeleteAudioClip = callbacks.onDeleteAudioClip,
+                    onRippleDeleteAudioClip = callbacks.onRippleDeleteAudioClip,
+                    onMoveAudioClipToTrack = callbacks.onMoveAudioClipToTrack,
+                    onJumpToTimelineMs = callbacks.onJumpToTimelineMs,
+                    onToggleKeyframeAtPlayhead = callbacks.onToggleKeyframeAtPlayhead,
+                    onClearAllKeyframes = callbacks.onClearAllKeyframes,
+                    onUpdateSegmentCurve = callbacks.onUpdateSegmentCurve
+                )
             }
         }
     }

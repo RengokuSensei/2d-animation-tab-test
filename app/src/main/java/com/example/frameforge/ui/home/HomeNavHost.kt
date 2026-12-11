@@ -13,7 +13,9 @@ import androidx.compose.ui.platform.LocalContext
 import com.example.frameforge.model.ProjectType
 import com.example.frameforge.preflight.HardwareDiagnosticsBridge
 import com.example.frameforge.preflight.HardwareDiagnosticsDialog
+import com.example.frameforge.ui.a2.A2LogsModal
 import com.example.frameforge.ui.painting.PaintingStudioScreen
+import com.example.frameforge.ui.settings.StudioSettingsSheet
 import com.example.frameforge.ui.videoeditor.VideoEditorScreen
 import com.example.frameforge.viewmodel.StudioViewModel
 
@@ -31,6 +33,8 @@ fun HomeNavHost(
     var route by remember { mutableStateOf(HomeScreenRoute.HOME) }
     var refreshSignal by remember { mutableIntStateOf(0) }
     var isHomeSettingsOpen by remember { mutableStateOf(false) }
+    var isHomeDiagnosticsOpen by remember { mutableStateOf(false) }
+    var isHomeLogsOpen by remember { mutableStateOf(false) }
 
     val activeProject by viewModel.project.collectAsState()
     val hardwareProfile by HardwareDiagnosticsBridge.profileFlow.collectAsState()
@@ -106,8 +110,22 @@ fun HomeNavHost(
     }
 
     if (isHomeSettingsOpen) {
+        StudioSettingsSheet(
+            onDismiss = { isHomeSettingsOpen = false },
+            onOpenHardwareDiagnostics = { isHomeDiagnosticsOpen = true },
+            onOpenCrashLogs = { isHomeLogsOpen = true }
+        )
+    }
+
+    if (isHomeDiagnosticsOpen) {
         HardwareDiagnosticsDialog(
-            onDismiss = { isHomeSettingsOpen = false }
+            onDismiss = { isHomeDiagnosticsOpen = false }
+        )
+    }
+
+    if (isHomeLogsOpen) {
+        A2LogsModal(
+            onDismissRequest = { isHomeLogsOpen = false }
         )
     }
 }

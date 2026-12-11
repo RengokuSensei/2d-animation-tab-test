@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -59,6 +58,7 @@ import com.example.frameforge.engine.DrawingEngine
 import com.example.frameforge.model.AnimationProject
 import com.example.frameforge.model.OnionSkinConfig
 import com.example.frameforge.model.PlaybackMode
+import com.example.frameforge.ui.settings.studioNavigationBarPadding
 import com.example.frameforge.ui.theme.StudioTheme
 import kotlin.math.roundToInt
 
@@ -149,7 +149,7 @@ fun PaintingTimelineBar(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .navigationBarsPadding()
+            .studioNavigationBarPadding()
             .padding(horizontal = 12.dp, vertical = 6.dp),
         contentAlignment = Alignment.BottomCenter
     ) {

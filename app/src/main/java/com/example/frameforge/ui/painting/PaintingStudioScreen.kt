@@ -28,10 +28,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -91,6 +89,8 @@ import com.example.frameforge.ui.components.ExportShareHelper
 import com.example.frameforge.ui.components.ExportedArtifact
 import com.example.frameforge.ui.components.StudioColorDiscPanel
 import com.example.frameforge.ui.popovers.PdfImportDialog
+import com.example.frameforge.ui.settings.studioNavigationBarPadding
+import com.example.frameforge.ui.settings.studioStatusBarPadding
 import com.example.frameforge.ui.theme.StudioTheme
 import com.example.frameforge.viewmodel.StudioViewModel
 import java.io.File
@@ -330,7 +330,7 @@ fun PaintingStudioScreen(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
-                    .statusBarsPadding()
+                    .studioStatusBarPadding()
                     .padding(horizontal = 12.dp, vertical = 8.dp)
                     .alpha(hudAlpha)
                     .clip(RoundedCornerShape(16.dp))
@@ -600,8 +600,8 @@ fun PaintingStudioScreen(
                 exit = slideOutHorizontally(targetOffsetX = { it }) + fadeOut(),
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
-                    .statusBarsPadding()
-                    .navigationBarsPadding()
+                    .studioStatusBarPadding()
+                    .studioNavigationBarPadding()
                     .padding(top = 64.dp, end = 12.dp, bottom = 118.dp)
             ) {
                 PaintingLayersAndRefDrawer(
@@ -722,7 +722,7 @@ fun PaintingStudioScreen(
             Row(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .statusBarsPadding()
+                    .studioStatusBarPadding()
                     .padding(14.dp)
                     .clip(RoundedCornerShape(14.dp))
                     .background(StudioTheme.PanelSurface.copy(alpha = 0.88f))
@@ -742,7 +742,7 @@ fun PaintingStudioScreen(
             Box(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .statusBarsPadding()
+                    .studioStatusBarPadding()
                     .padding(top = 64.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .background(StudioTheme.PanelElevated.copy(alpha = 0.92f))
@@ -763,7 +763,7 @@ fun PaintingStudioScreen(
                 onDismiss = { lastExportedArtifact = null },
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .statusBarsPadding()
+                    .studioStatusBarPadding()
                     .padding(top = 64.dp)
             )
         }

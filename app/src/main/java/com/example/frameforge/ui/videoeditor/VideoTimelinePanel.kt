@@ -148,6 +148,7 @@ fun VideoTransportBar(
     hasSelectedVisualClip: Boolean = false,
     hasKeyframeAtPlayhead: Boolean = false,
     onToggleKeyframeAtPlayhead: () -> Unit = {},
+    compactPortrait: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val currentFrameIdx = ((timelineMs * fps.coerceAtLeast(1)) / 1_000L).toInt()
@@ -161,7 +162,7 @@ fun VideoTransportBar(
             .padding(horizontal = 10.dp),
         contentAlignment = Alignment.CenterStart
     ) {
-        val scrollableNeeded = maxWidth < 720.dp
+        val scrollableNeeded = !compactPortrait && maxWidth < 720.dp
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -177,14 +178,14 @@ fun VideoTransportBar(
                 Text(
                     text = StudioTheme.formatTimecode(currentFrameIdx, fps),
                     color = StudioTheme.TextPrimary,
-                    fontSize = 13.sp,
+                    fontSize = if (compactPortrait) 12.sp else 13.sp,
                     fontWeight = FontWeight.Bold,
                     fontFamily = FontFamily.Monospace
                 )
                 Text(
                     text = "/ ${StudioTheme.formatTimecode(totalFramesIdx, fps)}",
                     color = StudioTheme.TextMuted,
-                    fontSize = 11.sp,
+                    fontSize = if (compactPortrait) 10.sp else 11.sp,
                     fontFamily = FontFamily.Monospace
                 )
             }
@@ -192,7 +193,7 @@ fun VideoTransportBar(
             // Center Play / Step Controls (44dp targets)
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                horizontalArrangement = Arrangement.spacedBy(if (compactPortrait) 2.dp else 4.dp)
             ) {
                 TransportIconButton(Icons.Default.SkipPrevious, "Start", onJumpStart)
                 TransportIconButton(Icons.Default.FastRewind, "-1 Frame", onStepBack)
@@ -215,133 +216,145 @@ fun VideoTransportBar(
                 TransportIconButton(Icons.Default.SkipNext, "End", onJumpEnd)
             }
 
-            // Right Edit Quick Actions (wrapped cleanly; never clipped on narrow layouts)
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
-            ) {
+            if (compactPortrait) {
+                LoopToggleBox(isLooping = isLooping, onToggleLoop = onToggleLoop)
+            } else {
+                // Right Edit Quick Actions (wrapped cleanly; never clipped on narrow layouts)
                 Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(StudioTheme.PanelElevated)
-                        .border(1.dp, StudioTheme.HairlineBright, RoundedCornerShape(8.dp))
-                        .clickable(onClick = onSplitAtPlayhead)
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    Icon(Icons.Default.ContentCut, contentDescription = "Split", tint = StudioTheme.TextPrimary, modifier = Modifier.size(14.dp))
-                    Text("Split", color = StudioTheme.TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Medium)
-                }
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(StudioTheme.PanelElevated)
+                            .border(1.dp, StudioTheme.HairlineBright, RoundedCornerShape(8.dp))
+                            .clickable(onClick = onSplitAtPlayhead)
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(Icons.Default.ContentCut, contentDescription = "Split", tint = StudioTheme.TextPrimary, modifier = Modifier.size(14.dp))
+                        Text("Split", color = StudioTheme.TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                    }
 
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(if (hasSelectedClip) StudioTheme.PanelElevated else StudioTheme.SidebarSurface)
-                        .border(
-                            1.dp,
-                            if (hasSelectedClip) StudioTheme.HairlineBright else StudioTheme.Hairline,
-                            RoundedCornerShape(8.dp)
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (hasSelectedClip) StudioTheme.PanelElevated else StudioTheme.SidebarSurface)
+                            .border(
+                                1.dp,
+                                if (hasSelectedClip) StudioTheme.HairlineBright else StudioTheme.Hairline,
+                                RoundedCornerShape(8.dp)
+                            )
+                            .clickable(enabled = hasSelectedClip, onClick = onDuplicateSelected)
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.ContentCopy,
+                            contentDescription = "Duplicate Clip",
+                            tint = if (hasSelectedClip) StudioTheme.AudioCyan else StudioTheme.TextMuted,
+                            modifier = Modifier.size(13.dp)
                         )
-                        .clickable(enabled = hasSelectedClip, onClick = onDuplicateSelected)
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Icon(
-                        Icons.Default.ContentCopy,
-                        contentDescription = "Duplicate Clip",
-                        tint = if (hasSelectedClip) StudioTheme.AudioCyan else StudioTheme.TextMuted,
-                        modifier = Modifier.size(13.dp)
-                    )
-                    Text(
-                        "Dup",
-                        color = if (hasSelectedClip) StudioTheme.TextPrimary else StudioTheme.TextMuted,
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
-
-                IconButton(
-                    onClick = onToggleKeyframeAtPlayhead,
-                    enabled = hasSelectedVisualClip,
-                    modifier = Modifier.size(32.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Diamond,
-                        contentDescription = if (hasKeyframeAtPlayhead) "Remove Keyframe" else "Add Keyframe",
-                        tint = when {
-                            !hasSelectedVisualClip -> StudioTheme.TextMuted.copy(alpha = 0.4f)
-                            hasKeyframeAtPlayhead -> StudioTheme.WarnAmber
-                            else -> StudioTheme.TextSecondary
-                        },
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-
-                IconButton(
-                    onClick = onDeleteSelected,
-                    enabled = hasSelectedClip,
-                    modifier = Modifier.size(34.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.DeleteOutline,
-                        contentDescription = "Delete Clip",
-                        tint = if (hasSelectedClip) StudioTheme.ErrorRed else StudioTheme.TextMuted,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(if (hasSelectedClip) StudioTheme.ErrorRed.copy(alpha = 0.14f) else StudioTheme.SidebarSurface)
-                        .border(
-                            1.dp,
-                            if (hasSelectedClip) StudioTheme.ErrorRed.copy(alpha = 0.65f) else StudioTheme.Hairline,
-                            RoundedCornerShape(8.dp)
+                        Text(
+                            "Dup",
+                            color = if (hasSelectedClip) StudioTheme.TextPrimary else StudioTheme.TextMuted,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Medium
                         )
-                        .clickable(enabled = hasSelectedClip, onClick = onRippleDeleteSelected)
-                        .padding(horizontal = 7.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(3.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Delete,
-                        contentDescription = "Ripple Delete",
-                        tint = if (hasSelectedClip) StudioTheme.ErrorRed else StudioTheme.TextMuted,
-                        modifier = Modifier.size(13.dp)
-                    )
-                    Text(
-                        "Ripple",
-                        color = if (hasSelectedClip) StudioTheme.ErrorRed else StudioTheme.TextMuted,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
+                    }
 
-                Box(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(if (isLooping) StudioTheme.VideoIndigo.copy(alpha = 0.25f) else Color.Transparent)
-                        .border(
-                            1.dp,
-                            if (isLooping) StudioTheme.VideoIndigo else StudioTheme.Hairline,
-                            RoundedCornerShape(8.dp)
+                    IconButton(
+                        onClick = onToggleKeyframeAtPlayhead,
+                        enabled = hasSelectedVisualClip,
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Diamond,
+                            contentDescription = if (hasKeyframeAtPlayhead) "Remove Keyframe" else "Add Keyframe",
+                            tint = when {
+                                !hasSelectedVisualClip -> StudioTheme.TextMuted.copy(alpha = 0.4f)
+                                hasKeyframeAtPlayhead -> StudioTheme.WarnAmber
+                                else -> StudioTheme.TextSecondary
+                            },
+                            modifier = Modifier.size(16.dp)
                         )
-                        .clickable(onClick = onToggleLoop),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Repeat,
-                        contentDescription = "Loop",
-                        tint = if (isLooping) StudioTheme.VideoIndigo else StudioTheme.TextSecondary,
-                        modifier = Modifier.size(16.dp)
-                    )
+                    }
+
+                    IconButton(
+                        onClick = onDeleteSelected,
+                        enabled = hasSelectedClip,
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.DeleteOutline,
+                            contentDescription = "Delete Clip",
+                            tint = if (hasSelectedClip) StudioTheme.ErrorRed else StudioTheme.TextMuted,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (hasSelectedClip) StudioTheme.ErrorRed.copy(alpha = 0.14f) else StudioTheme.SidebarSurface)
+                            .border(
+                                1.dp,
+                                if (hasSelectedClip) StudioTheme.ErrorRed.copy(alpha = 0.65f) else StudioTheme.Hairline,
+                                RoundedCornerShape(8.dp)
+                            )
+                            .clickable(enabled = hasSelectedClip, onClick = onRippleDeleteSelected)
+                            .padding(horizontal = 7.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Delete,
+                            contentDescription = "Ripple Delete",
+                            tint = if (hasSelectedClip) StudioTheme.ErrorRed else StudioTheme.TextMuted,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            "Ripple",
+                            color = if (hasSelectedClip) StudioTheme.ErrorRed else StudioTheme.TextMuted,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+
+                    LoopToggleBox(isLooping = isLooping, onToggleLoop = onToggleLoop)
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun LoopToggleBox(
+    isLooping: Boolean,
+    onToggleLoop: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .size(34.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (isLooping) StudioTheme.VideoIndigo.copy(alpha = 0.25f) else Color.Transparent)
+            .border(
+                1.dp,
+                if (isLooping) StudioTheme.VideoIndigo else StudioTheme.Hairline,
+                RoundedCornerShape(8.dp)
+            )
+            .clickable(onClick = onToggleLoop),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = Icons.Default.Repeat,
+            contentDescription = "Loop",
+            tint = if (isLooping) StudioTheme.VideoIndigo else StudioTheme.TextSecondary,
+            modifier = Modifier.size(16.dp)
+        )
     }
 }
 

@@ -1,5 +1,5 @@
 FrameForge (2d-animation-tab-test)
-License: GNU Affero General Public License v3.0 (AGPL-3.0)
+License: GNU Affero General Public License v3.0 (AGPL-3.0-only)
 
 ================================================================================
 UPSTREAM ATTRIBUTIONS & NOTICES
@@ -12,9 +12,11 @@ Copyright 2026 The AbsentMotion authors
 
 Based on AbsentMotion by the AbsentMotion authors,
 https://github.com/Comett1225/AbsentMotion
+Audited baseline: main @ f6b94427 (android/src/main/kotlin & shared/kotlin/app/absentmotion/ui)
 Adapted/inspired modules: ProbeGuard (startup crash guard), GpuAndCodecProbe
-(hardware capability scanning), ThermalAndStallMonitor, and VideoEditorScreen
-landscape workspace shell.
+(hardware capability scanning), ThermalAndStallMonitor, VideoEditorScreen
+landscape workspace shell, and Portrait/adaptive editor dock & clip quick-action
+ergonomics (excluding VideoDownloader / VideoFetcher).
 
 Anyone who redistributes AbsentMotion or builds on it must keep this NOTICE
 file and show the credit above where their app lists licences or credits.
@@ -23,17 +25,23 @@ file and show the credit above where their app lists licences or credits.
 --------------------------------------------------------------------------------
 Klipp
 https://github.com/Flabbjaxaren/klipp
+Audited baseline: dev-0.23 (v0.23.0-alpha.15) @ 06c1b1c9
 Licensed under GPL-3.0-only; combined under GPL-3.0 Section 13 / AGPL-3.0
 Section 13 with this AGPL-3.0 application.
 Adapted/inspired modules: AudioMeters.kt (MeterBallistics & stereo dBFS meter bar),
 GainFadeAudioProcessor.kt (constant-power sin/cos ramp curves),
-GpuAndCodecProbe.kt (decoder concurrency/calibration concepts), and
-ThermalAndStallMonitor.kt (API 30+ ApplicationExitInfo crash tombstones).
+GpuAndCodecProbe.kt (decoder concurrency/calibration concepts),
+ThermalAndStallMonitor.kt (API 30+ ApplicationExitInfo crash tombstones),
+StudioAppearance / StudioSettingsSheet (UiLook immersive fullscreen bars,
+displayCutout safeArea insets, Keep Screen On, and LocalDensity/Configuration
+UI scaling from Appearance.kt / Settings.kt / Theme.kt), and Portrait editor
+header/dock ergonomics (Shell.kt).
 
 3. Videomator (GNU Affero General Public License v3.0)
 --------------------------------------------------------------------------------
 Videomator
 https://git.naxod.com/luca/videomator
+Audited baseline: master @ 408634e8
 Licensed under AGPL-3.0-only.
 Adapted modules: WavHeader.kt (RIFF/WAVE header writer & patchSizes),
 MicRecorder.kt (44.1 kHz AudioRecord WAV capture), and WaveformPeaks.fromPcm().

@@ -12,9 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -43,6 +41,7 @@ import com.example.frameforge.export.SavedProjectSummary
 import com.example.frameforge.model.ProjectType
 import com.example.frameforge.preflight.HardwareProfile
 import com.example.frameforge.preflight.ProbeStatus
+import com.example.frameforge.ui.settings.studioSafeArea
 import com.example.frameforge.ui.theme.StudioHairlineVertical
 import com.example.frameforge.ui.theme.StudioTheme
 import kotlinx.coroutines.Dispatchers
@@ -101,8 +100,7 @@ fun HomeDashboardScreen(
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
+                .studioSafeArea()
         ) {
             val isWideTablet = maxWidth >= 740.dp
 

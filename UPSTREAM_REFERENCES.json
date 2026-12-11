@@ -1,7 +1,11 @@
 {
-  "last_audited": "2026-12-09",
+  "last_audited": "2026-12-11",
   "project_license": "AGPL-3.0-only",
   "local_references_root": "/mnt/adi/mega project/07_reference_footage_organized/android_editor_references",
+  "permanent_exclusions": [
+    "AbsentMotion VideoDownloader / VideoFetcher / am_dl.py",
+    "Any third-party unlicensed sound, font, or effect asset packs"
+  ],
   "upstream_repos": [
     {
       "name": "AbsentMotion",
@@ -10,18 +14,24 @@
       "pinned_sha": "f6b9442729ba930431b34eaa83c4abdfbd293025",
       "pinned_date": "2026-12-07",
       "license": "Apache-2.0",
-      "owned_layers": ["core-preflight", "engine-effects", "ui-motion-keyframes"],
-      "focus": "Startup GPU/MediaCodec/Thermal hardware limit scan, GitHub community effect-pack importer (adapted to AGSL/GLES), keyframe curves, CycleLoop, BoneDynamics, BeatLink"
+      "indexed_paths": [
+        "android/src/main/kotlin (47 files)",
+        "shared/kotlin (390 files, including ui/ with 189 Compose UI files, tools/, ai/, library/)",
+        "shared/cpp (73 files)"
+      ],
+      "owned_layers": ["core-preflight", "ui-video-adaptive", "engine-effects", "ui-motion-keyframes"],
+      "focus": "Startup GPU/MediaCodec/Thermal hardware limit scan, Portrait & adaptive editor dock/inspector layouts in shared/kotlin/app/absentmotion/ui/, FontLibrary, Shapes/Pen tools, keyframe curves, CycleLoop, BoneDynamics, BeatLink (excluding VideoDownloader)"
     },
     {
       "name": "klipp",
       "url": "https://github.com/Flabbjaxaren/klipp.git",
-      "branch": "main",
-      "pinned_sha": "1214433fe2feb397d915dcef59603ec57a53ac5d",
-      "pinned_date": "2026-12-02",
+      "branch": "dev-0.23",
+      "version": "0.23.0-alpha.15",
+      "pinned_sha": "06c1b1c9b89de84f9bb673c6eae5ca75503b99f4",
+      "pinned_date": "2026-12-09",
       "license": "GPL-3.0-only",
-      "owned_layers": ["engine-media-hardening", "engine-native", "core-crash-tombstone", "ui-touch-nle"],
-      "focus": "Official Maven Media3 single A/V clock patterns (Perf LoadControl, DecodeCalibration, GPU shader effects — NO forked media3 modules), panic-safe Rust JNI (catch_unwind + tainted latch), CrashReport + ApplicationExitInfo tombstones, touch gestures (knife-back, loupe trim, 2/3-finger undo/redo), magnetic timeline, OpenDRT/AI packs"
+      "owned_layers": ["engine-media-hardening", "engine-native", "core-crash-tombstone", "ui-touch-nle", "ui-appearance-immersive"],
+      "focus": "Official Maven Media3 single A/V clock patterns (Perf LoadControl, DecodeCalibration, OverlaySettings forwarding, EdgeTransition), UiLook immersive fullscreen/displayCutout safeArea + UI scaling (Appearance.kt/Settings.kt), -14/-16 LUFS loudness + AudioFxCatalog, H.264/HEVC/AV1 export, panic-safe Rust JNI, CrashReport + ApplicationExitInfo tombstones, loopback-only McpBridge concepts (never vendoring forked third_party/media3-* modules)"
     },
     {
       "name": "videomator",
