@@ -403,6 +403,7 @@ fun PortraitBottomDock(
             val accent = when (tab) {
                 VideoDrawerTab.MEDIA -> StudioTheme.VideoIndigo
                 VideoDrawerTab.AUDIO -> StudioTheme.AudioCyan
+                VideoDrawerTab.TEXT -> Color(0xFF4CC9F0)
                 VideoDrawerTab.STICKER -> StudioTheme.CoralAccent
                 VideoDrawerTab.INSPECT -> StudioTheme.AudioEmerald
             }

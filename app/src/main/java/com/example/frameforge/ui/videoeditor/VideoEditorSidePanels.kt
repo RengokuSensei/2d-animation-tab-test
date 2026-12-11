@@ -382,7 +382,10 @@ internal data class VideoDrawerCallbacks(
     val onUpdateSegmentCurve: (String, Long, MotionEasingPreset, Float, Float, Float, Float) -> Unit = { _, _, _, _, _, _, _ -> },
     val onUngroupClip: (String) -> Unit = {},
     val onOpenVisualTransitionPicker: (String) -> Unit = {},
-    val onOpenAudioTransitionPicker: (String) -> Unit = {}
+    val onOpenAudioTransitionPicker: (String) -> Unit = {},
+    val onAddTextPreset: (com.example.frameforge.model.NleTextPreset) -> Unit = {},
+    val onUpdateTextStyle: (String, Boolean, (com.example.frameforge.model.NleTextStyle) -> com.example.frameforge.model.NleTextStyle) -> Unit = { _, _, _ -> },
+    val onImportCustomFont: () -> Unit = {}
 )
 
 @Composable
@@ -503,6 +506,7 @@ internal fun VideoDrawerHeaderAndBody(
                 text = when (activeTab) {
                     VideoDrawerTab.MEDIA -> "Media & Clips"
                     VideoDrawerTab.AUDIO -> "Audio & Voiceover"
+                    VideoDrawerTab.TEXT -> "Text & Lower Thirds"
                     VideoDrawerTab.STICKER -> "Drawing Stickers"
                     VideoDrawerTab.INSPECT -> "Transform & Inspector"
                 },
@@ -564,6 +568,12 @@ internal fun VideoDrawerHeaderAndBody(
                     drawProjects = drawProjects,
                     onImportDrawingProject = callbacks.onImportDrawingStickerProject,
                     onImportImageSticker = callbacks.onImportImageSticker
+                )
+                VideoDrawerTab.TEXT -> TextDrawerContent(
+                    selectedClip = selectedClip,
+                    onAddTextPreset = callbacks.onAddTextPreset,
+                    onUpdateTextStyle = callbacks.onUpdateTextStyle,
+                    onImportCustomFont = callbacks.onImportCustomFont
                 )
                 VideoDrawerTab.INSPECT -> InspectorDrawerContent(
                     project = project,

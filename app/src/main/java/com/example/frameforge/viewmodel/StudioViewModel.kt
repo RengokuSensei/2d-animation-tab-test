@@ -429,6 +429,13 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         showStatus = { showStatus(it) },
         onSelectClip = { id -> _selectedNleClipId.value = id }
     )
+    val textController = com.example.frameforge.text.NleTextController(
+        getProject = { _project.value },
+        setProject = { _project.value = it },
+        pushHistory = { pushHistory() },
+        showStatus = { showStatus(it) },
+        onSelectClip = { id -> _selectedNleClipId.value = id }
+    )
     val canUndoFlow: StateFlow<Boolean> = paintingController.canUndo
     val canRedoFlow: StateFlow<Boolean> = paintingController.canRedo
 

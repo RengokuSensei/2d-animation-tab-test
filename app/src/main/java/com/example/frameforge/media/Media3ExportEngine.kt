@@ -137,7 +137,10 @@ object Media3ExportEngine {
                 t.clips.any { it.audioUri.isNotBlank() }
         }
         val hasPersistedStickers = resolvedTracks.any { t ->
-            t.clips.any { it.kind == VisualClipKind.DRAWING_STICKER && !it.sourceUri.isNullOrBlank() }
+            t.clips.any {
+                (it.kind == VisualClipKind.DRAWING_STICKER && !it.sourceUri.isNullOrBlank()) ||
+                    (it.kind == VisualClipKind.TEXT && it.textStyle != null)
+            }
         }
         if (nleVideoTracks.isEmpty() && legacyClips.isEmpty() && audibleAudioTracks.isEmpty() && !hasPersistedStickers) {
             return false
@@ -168,14 +171,25 @@ object Media3ExportEngine {
             val stickerOverlays = mutableListOf<TextureOverlay>()
             val persistedStickers = resolvedTracks.flatMap { track ->
                 track.clips
-                    .filter { it.kind == VisualClipKind.DRAWING_STICKER && !it.sourceUri.isNullOrBlank() }
+                    .filter {
+                        (it.kind == VisualClipKind.DRAWING_STICKER && !it.sourceUri.isNullOrBlank()) ||
+                            (it.kind == VisualClipKind.TEXT && it.textStyle != null)
+                    }
                     .sortedBy { it.timelineStartMs }
                     .map { track to it }
             }
 
             if (persistedStickers.isNotEmpty()) {
                 for ((track, clip) in persistedStickers) {
-                    val rawBmp = decodeStickerBitmap(clip.sourceUri) ?: continue
+                    val rawBmp = if (clip.kind == VisualClipKind.TEXT && clip.textStyle != null) {
+                        com.example.frameforge.text.TextRenderer.renderTextBitmap(
+                            context = context,
+                            textStyle = clip.textStyle,
+                            maxWidthPx = outW.coerceIn(320, 1920)
+                        )
+                    } else {
+                        decodeStickerBitmap(clip.sourceUri)
+                    } ?: continue
                     if (clip.transformKeyframes.isEmpty()) {
                         val effectiveTransform = clip.transform.copy(
                             opacity = (clip.transform.opacity * track.opacity).coerceIn(0f, 1f)

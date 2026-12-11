@@ -171,6 +171,33 @@ data class NleClipTransition(
     val durationMs: Long = 500L
 )
 
+enum class NleTextPreset(
+    val label: String,
+    val isLowerThird: Boolean = false
+) {
+    TITLE_CENTER("Center Title"),
+    LOWER_THIRD_BAR("Lower Third Bar", isLowerThird = true),
+    LOWER_THIRD_PILL("Lower Third Pill", isLowerThird = true),
+    CAPTION_BOX("Caption Box"),
+    MINIMAL_OUTLINE("Outline Display")
+}
+
+data class NleTextStyle(
+    val text: String = "Title Text",
+    val subtitle: String = "",
+    val preset: NleTextPreset = NleTextPreset.TITLE_CENTER,
+    val fontId: String = "sans_bold",
+    val fontSizeSp: Float = 44f,
+    val textColorHex: Long = 0xFFFFFFFF,
+    val bgColorHex: Long = 0xCC11131A,
+    val accentColorHex: Long = 0xFFFF6E61,
+    val strokeColorHex: Long = 0xFF000000,
+    val strokeWidthPx: Float = 0f,
+    val shadowEnabled: Boolean = true,
+    val align: Int = 1, // 0=Left, 1=Center, 2=Right
+    val cornerRadiusDp: Float = 12f
+)
+
 data class NleTransform(
     val xPct: Float = 0.5f,
     val yPct: Float = 0.5f,
@@ -210,7 +237,8 @@ data class NleVisualClip(
     val keyframeTrackId: String? = null,
     val transformKeyframes: List<NleTransformKeyframe> = emptyList(),
     val inTransition: NleClipTransition? = null,
-    val groupedTracks: List<NleVideoTrack> = emptyList()
+    val groupedTracks: List<NleVideoTrack> = emptyList(),
+    val textStyle: NleTextStyle? = null
 ) {
     val timelineEndMs: Long get() = timelineStartMs + durationMs.coerceAtLeast(50L)
 }

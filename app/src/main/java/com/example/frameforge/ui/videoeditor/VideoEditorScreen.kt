@@ -213,6 +213,13 @@ fun VideoEditorScreen(
         }
     }
 
+    val fontPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) {
+            val displayName = resolveUriDisplayName(context, uri) ?: "CustomFont.ttf"
+            viewModel.textController.importCustomFont(context, uri, displayName, selectedClipId)
+        }
+    }
+
     val micPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) {
             isPlaying = false
@@ -476,6 +483,16 @@ fun VideoEditorScreen(
         onOpenAudioTransitionPicker = { clipId ->
             isPlaying = false
             transitionPickerTarget = true to clipId
+        },
+        onAddTextPreset = { preset ->
+            isPlaying = false
+            viewModel.textController.addTextClip(preset, timelineMs)
+        },
+        onUpdateTextStyle = { clipId, recordHistory, updater ->
+            viewModel.textController.updateTextStyle(clipId, recordHistory, updater)
+        },
+        onImportCustomFont = {
+            fontPicker.launch(arrayOf("font/ttf", "font/otf", "application/x-font-ttf", "application/x-font-opentype", "*/*"))
         }
     )
 

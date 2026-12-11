@@ -52,6 +52,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -112,7 +113,11 @@ fun VideoPreviewStage(
             .sortedBy { it.zOrder }
             .flatMap { track ->
                 track.clips
-                    .filter { it.kind == VisualClipKind.DRAWING_STICKER && timelineMs in it.timelineStartMs until it.timelineEndMs }
+                    .filter {
+                        ((it.kind == VisualClipKind.DRAWING_STICKER && !it.sourceUri.isNullOrBlank()) ||
+                            (it.kind == VisualClipKind.TEXT && it.textStyle != null)) &&
+                            timelineMs in it.timelineStartMs until it.timelineEndMs
+                    }
                     .map { track to it }
             }
     }
@@ -510,11 +515,25 @@ private fun StickerStageLayer(
     onBeginTransform: () -> Unit,
     onTransformChange: (NleTransform) -> Unit
 ) {
-    val bmp by produceState<Bitmap?>(initialValue = null, key1 = clip.sourceUri) {
-        value = withContext(Dispatchers.IO) {
-            clip.sourceUri?.let { path ->
-                val f = File(path)
-                if (f.exists()) BitmapFactory.decodeFile(f.absolutePath) else null
+    val context = LocalContext.current
+    val bmp by produceState<Bitmap?>(
+        initialValue = null,
+        key1 = clip.sourceUri,
+        key2 = clip.textStyle,
+        key3 = com.example.frameforge.text.FontLibrary.fontEpoch
+    ) {
+        value = if (clip.kind == VisualClipKind.TEXT && clip.textStyle != null) {
+            com.example.frameforge.text.TextRenderer.renderTextBitmapCached(
+                context = context,
+                style = clip.textStyle,
+                maxWidthPx = 1080
+            )
+        } else {
+            withContext(Dispatchers.IO) {
+                clip.sourceUri?.let { path ->
+                    val f = File(path)
+                    if (f.exists()) BitmapFactory.decodeFile(f.absolutePath) else null
+                }
             }
         }
     }

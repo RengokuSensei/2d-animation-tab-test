@@ -1124,6 +1124,23 @@ class ProjectStorage(private val context: Context) {
                     if (clip.groupedTracks.isNotEmpty()) {
                         put("groupedTracks", serializeVideoTracksArray(clip.groupedTracks))
                     }
+                    clip.textStyle?.let { ts ->
+                        put("textStyle", JSONObject().apply {
+                            put("text", ts.text)
+                            put("subtitle", ts.subtitle)
+                            put("preset", ts.preset.name)
+                            put("fontId", ts.fontId)
+                            put("fontSizeSp", ts.fontSizeSp.toDouble())
+                            put("textColorHex", ts.textColorHex)
+                            put("bgColorHex", ts.bgColorHex)
+                            put("accentColorHex", ts.accentColorHex)
+                            put("strokeColorHex", ts.strokeColorHex)
+                            put("strokeWidthPx", ts.strokeWidthPx.toDouble())
+                            put("shadowEnabled", ts.shadowEnabled)
+                            put("align", ts.align)
+                            put("cornerRadiusDp", ts.cornerRadiusDp.toDouble())
+                        })
+                    }
                     if (clip.transformKeyframes.isNotEmpty()) {
                         val kfArr = JSONArray()
                         clip.transformKeyframes.forEach { kf ->
@@ -1244,6 +1261,30 @@ class ProjectStorage(private val context: Context) {
                     }
                     val groupedArr = cObj.optJSONArray("groupedTracks")
                     val groupedTracks = if (groupedArr != null) deserializeVideoTracksArray(groupedArr) else emptyList()
+                    val tsObj = cObj.optJSONObject("textStyle")
+                    val parsedTextStyle = if (tsObj != null) {
+                        val presetName = tsObj.optString("preset", com.example.frameforge.model.NleTextPreset.TITLE_CENTER.name)
+                        val preset = try {
+                            com.example.frameforge.model.NleTextPreset.valueOf(presetName)
+                        } catch (_: Exception) {
+                            com.example.frameforge.model.NleTextPreset.TITLE_CENTER
+                        }
+                        com.example.frameforge.model.NleTextStyle(
+                            text = tsObj.optString("text", "Title Text"),
+                            subtitle = tsObj.optString("subtitle", ""),
+                            preset = preset,
+                            fontId = tsObj.optString("fontId", "sans_bold"),
+                            fontSizeSp = tsObj.optDouble("fontSizeSp", 44.0).toFloat(),
+                            textColorHex = tsObj.optLong("textColorHex", 0xFFFFFFFF),
+                            bgColorHex = tsObj.optLong("bgColorHex", 0xCC11131A),
+                            accentColorHex = tsObj.optLong("accentColorHex", 0xFFFF6E61),
+                            strokeColorHex = tsObj.optLong("strokeColorHex", 0xFF000000),
+                            strokeWidthPx = tsObj.optDouble("strokeWidthPx", 0.0).toFloat(),
+                            shadowEnabled = tsObj.optBoolean("shadowEnabled", true),
+                            align = tsObj.optInt("align", 1),
+                            cornerRadiusDp = tsObj.optDouble("cornerRadiusDp", 12.0).toFloat()
+                        )
+                    } else null
                     parsedClips.add(
                         NleVisualClip(
                             id = cObj.optString("id", java.util.UUID.randomUUID().toString()),
@@ -1263,7 +1304,8 @@ class ProjectStorage(private val context: Context) {
                             keyframeTrackId = cObj.optString("keyframeTrackId", "").ifEmpty { null },
                             transformKeyframes = parsedKfs.sortedBy { it.timeOffsetMs },
                             inTransition = deserializeTransition(cObj.optJSONObject("inTransition")),
-                            groupedTracks = groupedTracks
+                            groupedTracks = groupedTracks,
+                            textStyle = parsedTextStyle
                         )
                     )
                 }

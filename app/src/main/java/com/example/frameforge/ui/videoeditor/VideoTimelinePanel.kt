@@ -1048,6 +1048,7 @@ private fun TrackLaneRow(
             val widthDp = with(density) { widthPx.toDp() }
             val accentColor = when (clip.kind) {
                 VisualClipKind.DRAWING_STICKER -> StudioTheme.CoralAccent
+                VisualClipKind.TEXT -> StudioTheme.AudioCyan
                 VisualClipKind.GROUP -> StudioTheme.AudioEmerald
                 else -> StudioTheme.VideoIndigo
             }
